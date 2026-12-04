@@ -1,11 +1,12 @@
-import { company } from "../data/mock";
+const timeZone = "Asia/Riyadh";
+const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone });
 
-// Page heading with the demo date line used on every screen
+// Page heading with today's date in the company time zone
 export default function PageTitle({ title }) {
   return (
     <>
       <h1>{title}</h1>
-      <p className="subtitle">{company.demoDate} / {company.timezone} / Fictional demonstration records</p>
+      <p className="subtitle">{today} / {timeZone}</p>
     </>
   );
 }

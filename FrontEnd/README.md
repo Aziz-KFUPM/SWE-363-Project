@@ -55,3 +55,17 @@ src/
 - Short one-line comments only. Keep each page in a single file.
 - Look at `pages/worker/TaskDetails.jsx` for an example with modals and status changes, and
   `pages/guest/Register.jsx` for form validation with inline errors.
+
+## Calling the API (Milestone 5)
+
+Start the back end first (see `BackEnd/README.md`). Vite forwards `/api` to `http://localhost:5050`.
+
+- Use `api(path, { method, body })` from `src/api.js`. It sends the login cookie and parses JSON.
+  On failure it throws an error with `message`, `status` and `details` (one entry per invalid field).
+- `fieldErrors(err, rename)` turns `details` into `{ field: message }` for the `Field` component.
+- Load data with `useEffect(() => { api("/...").then(setData).catch((err) => setError(err.message)); }, [])`,
+  like `pages/worker/MyDay.jsx`. For buttons that change data, see `pages/worker/TaskDetails.jsx`.
+- `useAuth()` now gives `{ user, setUser, login, logout, loading }`. The user object comes from the server
+  and has `id`, `name`, `email`, `role`, `title`, `language` and `company: { id, name, timezone }`.
+- Keep constants such as `riskIcons`, `incidentTypes` and `checklistItems` in `src/data/mock.js`. Delete a
+  demo array once no page imports it.

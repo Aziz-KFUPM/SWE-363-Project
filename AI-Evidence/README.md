@@ -30,3 +30,7 @@ The raw transcript lives at `~/.claude/projects/-Users-aziz-Desktop-KFUPM-261-SW
 - `A04-abdulaziz-pages-claude-output/` – the six pages and the changed `mock.js` and `styles.css` as generated in C02 (the live copy is `FrontEnd/`).
 
 Teammates who use AI for their pages should add their own further entries (`C03...`, `A05...`) here and in `AI-Declaration/ai-declaration.md`.
+
+## Phase 5
+
+Phase 5 (back end) evidence is in [`phase-5/`](phase-5/), with its own README.

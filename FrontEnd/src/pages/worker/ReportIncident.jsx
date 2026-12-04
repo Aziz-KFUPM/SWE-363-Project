@@ -1,3 +1,4 @@
+// TODO: Abdulaziz – submit to POST /api/incidents (multipart with "photo") and load sites and tasks from the API instead of mock data
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../AuthContext";

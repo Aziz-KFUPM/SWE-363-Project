@@ -1,30 +1,32 @@
-import { createContext, useContext, useState } from "react";
-import { users, DEMO_PASSWORD } from "./data/mock";
+import { createContext, useContext, useEffect, useState } from "react";
+import { api } from "./api";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUserState] = useState(() => JSON.parse(localStorage.getItem("hs-user")));
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  // Keep the logged-in user across page refreshes
-  const setUser = (u) => {
-    setUserState(u);
-    localStorage.setItem("hs-user", JSON.stringify(u));
+  // The session lives in an HttpOnly cookie, so ask the server who is logged in
+  useEffect(() => {
+    api("/auth/me")
+      .then((data) => setUser(data.user))
+      .catch(() => setUser(null))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const login = async (email, password) => {
+    const data = await api("/auth/login", { method: "POST", body: { email, password } });
+    setUser(data.user);
+    return data.user;
   };
 
-  const login = (email, password) => {
-    const found = users.find((u) => u.email === email.trim().toLowerCase());
-    if (!found || found.status !== "Active" || password !== DEMO_PASSWORD) return false;
-    setUser(found);
-    return true;
+  const logout = async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    setUser(null);
   };
 
-  const logout = () => {
-    setUserState(null);
-    localStorage.removeItem("hs-user");
-  };
-
-  return <AuthContext.Provider value={{ user, setUser, login, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, setUser, login, logout, loading }}>{children}</AuthContext.Provider>;
 }
 
 export const useAuth = () => useContext(AuthContext);

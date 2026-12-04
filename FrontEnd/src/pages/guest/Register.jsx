@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../AuthContext";
-import { users } from "../../data/mock";
+import { api, fieldErrors } from "../../api";
 import { isEmail, isSaudiMobile, isStrongPassword, PASSWORD_HINT } from "../../validate";
 import PageTitle from "../../components/PageTitle";
 import Field from "../../components/Field";
@@ -13,40 +13,46 @@ const empty = { company: "", name: "", email: "", phone: "", password: "", confi
 export default function Register() {
   const [form, setForm] = useState(empty);
   const [errors, setErrors] = useState({});
+  const [serverError, setServerError] = useState("");
   const [done, setDone] = useState(false);
   const { setUser } = useAuth();
   const navigate = useNavigate();
 
   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
+  // Quick checks in the browser; the server validates again
   const validate = () => {
     const err = {};
     Object.keys(form).forEach((k) => { if (!form[k].trim()) err[k] = "This field is required"; });
     if (form.email && !isEmail(form.email)) err.email = "Enter a valid email address";
-    if (users.some((u) => u.email === form.email.trim().toLowerCase())) err.email = "This email is already registered";
     if (form.phone && !isSaudiMobile(form.phone)) err.phone = "Use the Saudi mobile format +9665XXXXXXXX";
     if (form.password && !isStrongPassword(form.password)) err.password = PASSWORD_HINT;
     if (form.confirm && form.confirm !== form.password) err.confirm = "Passwords do not match";
     return err;
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    setServerError("");
     const err = validate();
     setErrors(err);
     if (Object.keys(err).length) return;
-    setDone(true);
-    // Log the new administrator in and open User Management
-    setTimeout(() => {
-      setUser({ id: Date.now(), name: form.name, email: form.email, role: "admin", phone: form.phone, status: "Active" });
-      navigate("/users");
-    }, 1200);
+    try {
+      const body = { companyName: form.company, name: form.name, email: form.email, phone: form.phone, password: form.password, confirmPassword: form.confirm };
+      const data = await api("/auth/register", { method: "POST", body });
+      setDone(true);
+      setTimeout(() => { setUser(data.user); navigate("/users"); }, 1200);
+    } catch (err) {
+      setErrors(fieldErrors(err, { companyName: "company", confirmPassword: "confirm" }));
+      if (!err.details.length) setServerError(err.message);
+    }
   };
 
   return (
     <form onSubmit={submit} noValidate>
       <PageTitle title="Register company" />
       {done && <Banner type="success">Registration Successful. Opening User Management...</Banner>}
+      {serverError && <Banner type="danger">{serverError}</Banner>}
       <div className="grid-2">
         <Field label="Company name *" error={errors.company}>
           <input name="company" value={form.company} onChange={set} />

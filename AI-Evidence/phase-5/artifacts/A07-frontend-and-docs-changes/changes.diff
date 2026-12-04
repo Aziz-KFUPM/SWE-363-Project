@@ -1,0 +1,1057 @@
+diff --git a/.gitignore b/.gitignore
+index 5034864..0755301 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -6,6 +6,7 @@ dist-ssr/
+ # Secrets and local files
+ .env
+ .env.*
++!.env.example
+ *.local
+ .DS_Store
+ Thumbs.db
+diff --git a/FrontEnd/README.md b/FrontEnd/README.md
+index 2543b1f..b3a4d57 100644
+--- a/FrontEnd/README.md
++++ b/FrontEnd/README.md
+@@ -55,3 +55,17 @@ src/
+ - Short one-line comments only. Keep each page in a single file.
+ - Look at `pages/worker/TaskDetails.jsx` for an example with modals and status changes, and
+   `pages/guest/Register.jsx` for form validation with inline errors.
++
++## Calling the API (Milestone 5)
++
++Start the back end first (see `BackEnd/README.md`). Vite forwards `/api` to `http://localhost:5050`.
++
++- Use `api(path, { method, body })` from `src/api.js`. It sends the login cookie and parses JSON.
++  On failure it throws an error with `message`, `status` and `details` (one entry per invalid field).
++- `fieldErrors(err, rename)` turns `details` into `{ field: message }` for the `Field` component.
++- Load data with `useEffect(() => { api("/...").then(setData).catch((err) => setError(err.message)); }, [])`,
++  like `pages/worker/MyDay.jsx`. For buttons that change data, see `pages/worker/TaskDetails.jsx`.
++- `useAuth()` now gives `{ user, setUser, login, logout, loading }`. The user object comes from the server
++  and has `id`, `name`, `email`, `role`, `title`, `language` and `company: { id, name, timezone }`.
++- Keep constants such as `riskIcons`, `incidentTypes` and `checklistItems` in `src/data/mock.js`. Delete a
++  demo array once no page imports it.
+diff --git a/FrontEnd/src/App.jsx b/FrontEnd/src/App.jsx
+index 75c77ab..3247a6f 100644
+--- a/FrontEnd/src/App.jsx
++++ b/FrontEnd/src/App.jsx
+@@ -25,7 +25,8 @@ import SafetyRules from "./pages/admin/SafetyRules";
+ 
+ // Only lets the given role through, others go to their own home page
+ function RoleRoute({ role }) {
+-  const { user } = useAuth();
++  const { user, loading } = useAuth();
++  if (loading) return null;
+   if (!user) return <Navigate to="/login" replace />;
+   return user.role === role ? <Outlet /> : <Navigate to={homeByRole[user.role]} replace />;
+ }
+diff --git a/FrontEnd/src/AuthContext.jsx b/FrontEnd/src/AuthContext.jsx
+index e746259..c11df2c 100644
+--- a/FrontEnd/src/AuthContext.jsx
++++ b/FrontEnd/src/AuthContext.jsx
+@@ -1,30 +1,32 @@
+-import { createContext, useContext, useState } from "react";
+-import { users, DEMO_PASSWORD } from "./data/mock";
++import { createContext, useContext, useEffect, useState } from "react";
++import { api } from "./api";
+ 
+ const AuthContext = createContext(null);
+ 
+ export function AuthProvider({ children }) {
+-  const [user, setUserState] = useState(() => JSON.parse(localStorage.getItem("hs-user")));
++  const [user, setUser] = useState(null);
++  const [loading, setLoading] = useState(true);
+ 
+-  // Keep the logged-in user across page refreshes
+-  const setUser = (u) => {
+-    setUserState(u);
+-    localStorage.setItem("hs-user", JSON.stringify(u));
+-  };
++  // The session lives in an HttpOnly cookie, so ask the server who is logged in
++  useEffect(() => {
++    api("/auth/me")
++      .then((data) => setUser(data.user))
++      .catch(() => setUser(null))
++      .finally(() => setLoading(false));
++  }, []);
+ 
+-  const login = (email, password) => {
+-    const found = users.find((u) => u.email === email.trim().toLowerCase());
+-    if (!found || found.status !== "Active" || password !== DEMO_PASSWORD) return false;
+-    setUser(found);
+-    return true;
++  const login = async (email, password) => {
++    const data = await api("/auth/login", { method: "POST", body: { email, password } });
++    setUser(data.user);
++    return data.user;
+   };
+ 
+-  const logout = () => {
+-    setUserState(null);
+-    localStorage.removeItem("hs-user");
++  const logout = async () => {
++    await api("/auth/logout", { method: "POST" }).catch(() => {});
++    setUser(null);
+   };
+ 
+-  return <AuthContext.Provider value={{ user, setUser, login, logout }}>{children}</AuthContext.Provider>;
++  return <AuthContext.Provider value={{ user, setUser, login, logout, loading }}>{children}</AuthContext.Provider>;
+ }
+ 
+ export const useAuth = () => useContext(AuthContext);
+diff --git a/FrontEnd/src/api.js b/FrontEnd/src/api.js
+new file mode 100644
+index 0000000..2102214
+--- /dev/null
++++ b/FrontEnd/src/api.js
+@@ -0,0 +1,23 @@
++// Calls the HeatShield API; on failure throws an Error with the server message, status and field details
++export async function api(path, { method = "GET", body } = {}) {
++  const isForm = body instanceof FormData;
++  const res = await fetch(`/api${path}`, {
++    method,
++    credentials: "include",
++    headers: body && !isForm ? { "Content-Type": "application/json" } : undefined,
++    body: body && !isForm ? JSON.stringify(body) : body,
++  });
++  if (res.status === 204) return null;
++  const data = await res.json().catch(() => ({}));
++  if (!res.ok) {
++    const err = new Error(data.error?.message || "The server could not be reached");
++    err.status = res.status;
++    err.details = data.error?.details || [];
++    throw err;
++  }
++  return data;
++}
++
++// Turns the server's field details into { field: message } for the Field component; rename maps API names to form names
++export const fieldErrors = (err, rename = {}) =>
++  Object.fromEntries(err.details.map((d) => [rename[d.field] || d.field, d.message]));
+diff --git a/FrontEnd/src/components/Layout.jsx b/FrontEnd/src/components/Layout.jsx
+index 809efc5..0db82df 100644
+--- a/FrontEnd/src/components/Layout.jsx
++++ b/FrontEnd/src/components/Layout.jsx
+@@ -1,6 +1,8 @@
+ import { Link, NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
+ import { useAuth } from "../AuthContext";
+-import { company, homeByRole, notifications, roleLabels } from "../data/mock";
++import { homeByRole, notifications, roleLabels } from "../data/mock";
++
++const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Riyadh" });
+ 
+ // Sidebar links for each role
+ const navByRole = {
+@@ -13,23 +15,26 @@ const navByRole = {
+ };
+ 
+ export default function Layout() {
+-  const { user, logout } = useAuth();
++  const { user, logout, loading } = useAuth();
+   const navigate = useNavigate();
+ 
++  if (loading) return null;
+   if (!user) return <Navigate to="/login" replace />;
++  if (user.mustChangePassword) return <Navigate to="/first-login" replace />;
+ 
+   const role = user.title || roleLabels[user.role];
++  // TODO: Abdulaziz – read the unread count from GET /api/notifications instead of mock data
+   const unread = notifications.filter((n) => !n.read).length;
+ 
+   return (
+     <div className="app">
+       <header className="header">
+         <Link to={homeByRole[user.role]} className="logo">HeatShield</Link>
+-        <span className="crumb">{company.name} / {role}</span>
++        <span className="crumb">{user.company?.name} / {role}</span>
+         <nav className="header-actions">
+           <Link className="btn" to="/notifications">Alerts ({unread})</Link>
+           <Link className="btn" to="/profile">Profile</Link>
+-          <button className="btn" onClick={() => { logout(); navigate("/login"); }}>Log out</button>
++          <button className="btn" onClick={async () => { await logout(); navigate("/login"); }}>Log out</button>
+         </nav>
+       </header>
+       <div className="body">
+@@ -38,7 +43,7 @@ export default function Layout() {
+           {navByRole[user.role].map(([label, to]) => (
+             <NavLink key={to} to={to} className="nav-btn">{label}</NavLink>
+           ))}
+-          <div className="sidebar-foot">DEMO / 10 Jul 2026</div>
++          <div className="sidebar-foot">{today}</div>
+         </aside>
+         <main className="main">
+           <Outlet />
+diff --git a/FrontEnd/src/components/PageTitle.jsx b/FrontEnd/src/components/PageTitle.jsx
+index 147adec..6af5133 100644
+--- a/FrontEnd/src/components/PageTitle.jsx
++++ b/FrontEnd/src/components/PageTitle.jsx
+@@ -1,11 +1,12 @@
+-import { company } from "../data/mock";
++const timeZone = "Asia/Riyadh";
++const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone });
+ 
+-// Page heading with the demo date line used on every screen
++// Page heading with today's date in the company time zone
+ export default function PageTitle({ title }) {
+   return (
+     <>
+       <h1>{title}</h1>
+-      <p className="subtitle">{company.demoDate} / {company.timezone} / Fictional demonstration records</p>
++      <p className="subtitle">{today} / {timeZone}</p>
+     </>
+   );
+ }
+diff --git a/FrontEnd/src/pages/Profile.jsx b/FrontEnd/src/pages/Profile.jsx
+index 3f7377b..43bebec 100644
+--- a/FrontEnd/src/pages/Profile.jsx
++++ b/FrontEnd/src/pages/Profile.jsx
+@@ -1,6 +1,7 @@
+ import { useState } from "react";
+ import { useAuth } from "../AuthContext";
+-import { company, roleLabels } from "../data/mock";
++import { api, fieldErrors } from "../api";
++import { roleLabels } from "../data/mock";
+ import { isSaudiMobile, isStrongPassword, PASSWORD_HINT } from "../validate";
+ import PageTitle from "../components/PageTitle";
+ import Field from "../components/Field";
+@@ -11,16 +12,17 @@ export default function Profile() {
+   const { user, setUser } = useAuth();
+   const [form, setForm] = useState({ name: user.name, phone: user.phone || "", language: user.language || "English", current: "", next: "", confirm: "" });
+   const [errors, setErrors] = useState({});
+-  const [saved, setSaved] = useState(false);
++  const [saved, setSaved] = useState("");
+ 
+   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
++  const changingPassword = form.current || form.next || form.confirm;
+ 
+-  const submit = (e) => {
++  const submit = async (e) => {
+     e.preventDefault();
++    setSaved("");
+     const err = {};
+     if (!form.name.trim()) err.name = "This field is required";
+     if (!isSaudiMobile(form.phone)) err.phone = "Use the Saudi mobile format +9665XXXXXXXX";
+-    const changingPassword = form.current || form.next || form.confirm;
+     if (changingPassword) {
+       if (!form.current) err.current = "Current password is required";
+       if (!isStrongPassword(form.next)) err.next = PASSWORD_HINT;
+@@ -28,15 +30,23 @@ export default function Profile() {
+     }
+     setErrors(err);
+     if (Object.keys(err).length) return;
+-    setUser({ ...user, name: form.name, phone: form.phone, language: form.language });
+-    setForm({ ...form, current: "", next: "", confirm: "" });
+-    setSaved(true);
++    try {
++      const data = await api("/profile", { method: "PATCH", body: { name: form.name, phone: form.phone, language: form.language } });
++      setUser(data.user);
++      if (changingPassword) {
++        await api("/auth/change-password", { method: "POST", body: { currentPassword: form.current, newPassword: form.next, confirmPassword: form.confirm } });
++        setForm({ ...form, current: "", next: "", confirm: "" });
++      }
++      setSaved(changingPassword ? "Profile and password updated" : data.message);
++    } catch (err) {
++      setErrors(fieldErrors(err, { currentPassword: "current", newPassword: "next", confirmPassword: "confirm" }));
++    }
+   };
+ 
+   return (
+     <form onSubmit={submit} noValidate>
+       <PageTitle title="My profile" />
+-      {saved && <Banner type="success">Profile updated</Banner>}
++      {saved && <Banner type="success">{saved}</Banner>}
+       <div className="grid-2">
+         <Field label="Full name *" error={errors.name}>
+           <input name="name" value={form.name} onChange={set} />
+@@ -47,7 +57,7 @@ export default function Profile() {
+         <Field label="Email (read only)">
+           <input value={user.email} readOnly />
+         </Field>
+-        <Field label="Preferred language">
++        <Field label="Preferred language" error={errors.language}>
+           <select name="language" value={form.language} onChange={set}>
+             <option>English</option>
+             <option>Arabic</option>
+@@ -65,7 +75,7 @@ export default function Profile() {
+           <input name="confirm" type="password" value={form.confirm} onChange={set} />
+         </Field>
+       </div>
+-      <p>Company: {company.name} / Role: {user.title || roleLabels[user.role]}</p>
++      <p>Company: {user.company?.name} / Role: {user.title || roleLabels[user.role]}</p>
+       <div className="actions">
+         <button className="btn btn-primary" type="submit">Save Profile</button>
+       </div>
+diff --git a/FrontEnd/src/pages/guest/FirstLogin.jsx b/FrontEnd/src/pages/guest/FirstLogin.jsx
+index 96058a0..b445ea8 100644
+--- a/FrontEnd/src/pages/guest/FirstLogin.jsx
++++ b/FrontEnd/src/pages/guest/FirstLogin.jsx
+@@ -1,5 +1,8 @@
+ import { useState } from "react";
+-import { useNavigate } from "react-router-dom";
++import { Link, useNavigate } from "react-router-dom";
++import { useAuth } from "../../AuthContext";
++import { api, fieldErrors } from "../../api";
++import { homeByRole } from "../../data/mock";
+ import { isStrongPassword, PASSWORD_HINT } from "../../validate";
+ import PageTitle from "../../components/PageTitle";
+ import Field from "../../components/Field";
+@@ -7,6 +10,7 @@ import Banner from "../../components/Banner";
+ 
+ // FR-G2 change the temporary password on first login
+ export default function FirstLogin() {
++  const { user, setUser, loading } = useAuth();
+   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
+   const [errors, setErrors] = useState({});
+   const [done, setDone] = useState(false);
+@@ -14,7 +18,7 @@ export default function FirstLogin() {
+ 
+   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+ 
+-  const submit = (e) => {
++  const submit = async (e) => {
+     e.preventDefault();
+     const err = {};
+     if (!form.current) err.current = "Enter your temporary password";
+@@ -22,15 +26,31 @@ export default function FirstLogin() {
+     if (form.confirm !== form.next) err.confirm = "Passwords do not match";
+     setErrors(err);
+     if (Object.keys(err).length) return;
+-    setDone(true);
+-    setTimeout(() => navigate("/login"), 1200);
++    try {
++      await api("/auth/change-password", { method: "POST", body: { currentPassword: form.current, newPassword: form.next, confirmPassword: form.confirm } });
++      setDone(true);
++      setTimeout(() => { setUser({ ...user, mustChangePassword: false }); navigate(homeByRole[user.role]); }, 1200);
++    } catch (err) {
++      setErrors(fieldErrors(err, { currentPassword: "current", newPassword: "next", confirmPassword: "confirm" }));
++    }
+   };
+ 
++  if (loading) return null;
++  if (!user) {
++    return (
++      <div className="card">
++        <PageTitle title="Change temporary password" />
++        <Banner type="warning">Log in with the temporary password from your administrator first.</Banner>
++        <Link className="btn btn-primary" to="/login">Go to log in</Link>
++      </div>
++    );
++  }
++
+   return (
+     <form className="card" onSubmit={submit} noValidate>
+       <PageTitle title="Change temporary password" />
+       <Banner type="warning">Your administrator gave you a temporary password. Choose a new one before continuing.</Banner>
+-      {done && <Banner type="success">Password updated. Please log in with your new password.</Banner>}
++      {done && <Banner type="success">Password updated. Opening your home page...</Banner>}
+       <Field label="Temporary password *" error={errors.current}>
+         <input name="current" type="password" value={form.current} onChange={set} />
+       </Field>
+@@ -42,7 +62,6 @@ export default function FirstLogin() {
+       </Field>
+       <div className="actions">
+         <button className="btn btn-primary" type="submit" disabled={done}>Save password</button>
+-        <button className="btn" type="button" onClick={() => navigate("/login")}>Back</button>
+       </div>
+     </form>
+   );
+diff --git a/FrontEnd/src/pages/guest/Login.jsx b/FrontEnd/src/pages/guest/Login.jsx
+index cf4903a..6186762 100644
+--- a/FrontEnd/src/pages/guest/Login.jsx
++++ b/FrontEnd/src/pages/guest/Login.jsx
+@@ -1,32 +1,40 @@
+ import { useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useAuth } from "../../AuthContext";
+-import { homeByRole, users, DEMO_PASSWORD } from "../../data/mock";
++import { homeByRole } from "../../data/mock";
+ import PageTitle from "../../components/PageTitle";
+ import Field from "../../components/Field";
+-import Banner from "../../components/Banner";
++
++// Seeded demo accounts (npm run seed in BackEnd)
++const DEMO_PASSWORD = "HeatDemo1!";
++const demoAccounts = ["worker@heatshield.test", "supervisor@heatshield.test", "safety@heatshield.test", "admin@heatshield.test", "new.worker@heatshield.test"];
+ 
+ // FR-G2 log in and redirect by role
+ export default function Login() {
+   const [email, setEmail] = useState("");
+   const [password, setPassword] = useState("");
+   const [error, setError] = useState("");
+-  const [expired, setExpired] = useState(false);
++  const [busy, setBusy] = useState(false);
+   const { login } = useAuth();
+   const navigate = useNavigate();
+ 
+-  const submit = (e) => {
++  const submit = async (e) => {
+     e.preventDefault();
+     if (!email || !password) return setError("Email and password are required");
+-    if (!login(email, password)) return setError("Incorrect email or password");
+-    const role = users.find((u) => u.email === email.trim().toLowerCase()).role;
+-    navigate(homeByRole[role]);
++    setBusy(true);
++    try {
++      const user = await login(email, password);
++      navigate(user.mustChangePassword ? "/first-login" : homeByRole[user.role]);
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+   return (
+     <div>
+       <PageTitle title="Log in" />
+-      {expired && <Banner type="warning">Your session expired after 8 hours. Please log in again.</Banner>}
+       <div className="row">
+         <form className="card" onSubmit={submit} noValidate style={{ flex: 2 }}>
+           <Field label="Email *">
+@@ -36,18 +44,16 @@ export default function Login() {
+             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+           </Field>
+           <div className="actions">
+-            <button className="btn btn-primary" type="submit">Log in</button>
+-            <button className="btn" type="button" onClick={() => navigate("/first-login")}>First login demo</button>
++            <button className="btn btn-primary" type="submit" disabled={busy}>Log in</button>
+           </div>
+           <p>Need an account? Ask your company administrator.</p>
+         </form>
+         <aside>
+           <h2>Demo accounts</h2>
+-          {users.slice(0, 4).map((u) => (
+-            <p key={u.id}><a href="#" onClick={(e) => { e.preventDefault(); setEmail(u.email); setPassword(DEMO_PASSWORD); }}>{u.email}</a></p>
++          {demoAccounts.map((a) => (
++            <p key={a}><a href="#" onClick={(e) => { e.preventDefault(); setEmail(a); setPassword(DEMO_PASSWORD); }}>{a}</a></p>
+           ))}
+-          <p>All use <b>{DEMO_PASSWORD}</b></p>
+-          <button className="btn" type="button" onClick={() => setExpired(true)}>Session expired demo</button>
++          <p>All use <b>{DEMO_PASSWORD}</b>. The last one shows the first-login password change.</p>
+         </aside>
+       </div>
+     </div>
+diff --git a/FrontEnd/src/pages/guest/Register.jsx b/FrontEnd/src/pages/guest/Register.jsx
+index c5a73ee..80e6e0f 100644
+--- a/FrontEnd/src/pages/guest/Register.jsx
++++ b/FrontEnd/src/pages/guest/Register.jsx
+@@ -1,7 +1,7 @@
+ import { useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useAuth } from "../../AuthContext";
+-import { users } from "../../data/mock";
++import { api, fieldErrors } from "../../api";
+ import { isEmail, isSaudiMobile, isStrongPassword, PASSWORD_HINT } from "../../validate";
+ import PageTitle from "../../components/PageTitle";
+ import Field from "../../components/Field";
+@@ -13,40 +13,46 @@ const empty = { company: "", name: "", email: "", phone: "", password: "", confi
+ export default function Register() {
+   const [form, setForm] = useState(empty);
+   const [errors, setErrors] = useState({});
++  const [serverError, setServerError] = useState("");
+   const [done, setDone] = useState(false);
+   const { setUser } = useAuth();
+   const navigate = useNavigate();
+ 
+   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+ 
++  // Quick checks in the browser; the server validates again
+   const validate = () => {
+     const err = {};
+     Object.keys(form).forEach((k) => { if (!form[k].trim()) err[k] = "This field is required"; });
+     if (form.email && !isEmail(form.email)) err.email = "Enter a valid email address";
+-    if (users.some((u) => u.email === form.email.trim().toLowerCase())) err.email = "This email is already registered";
+     if (form.phone && !isSaudiMobile(form.phone)) err.phone = "Use the Saudi mobile format +9665XXXXXXXX";
+     if (form.password && !isStrongPassword(form.password)) err.password = PASSWORD_HINT;
+     if (form.confirm && form.confirm !== form.password) err.confirm = "Passwords do not match";
+     return err;
+   };
+ 
+-  const submit = (e) => {
++  const submit = async (e) => {
+     e.preventDefault();
++    setServerError("");
+     const err = validate();
+     setErrors(err);
+     if (Object.keys(err).length) return;
+-    setDone(true);
+-    // Log the new administrator in and open User Management
+-    setTimeout(() => {
+-      setUser({ id: Date.now(), name: form.name, email: form.email, role: "admin", phone: form.phone, status: "Active" });
+-      navigate("/users");
+-    }, 1200);
++    try {
++      const body = { companyName: form.company, name: form.name, email: form.email, phone: form.phone, password: form.password, confirmPassword: form.confirm };
++      const data = await api("/auth/register", { method: "POST", body });
++      setDone(true);
++      setTimeout(() => { setUser(data.user); navigate("/users"); }, 1200);
++    } catch (err) {
++      setErrors(fieldErrors(err, { companyName: "company", confirmPassword: "confirm" }));
++      if (!err.details.length) setServerError(err.message);
++    }
+   };
+ 
+   return (
+     <form onSubmit={submit} noValidate>
+       <PageTitle title="Register company" />
+       {done && <Banner type="success">Registration Successful. Opening User Management...</Banner>}
++      {serverError && <Banner type="danger">{serverError}</Banner>}
+       <div className="grid-2">
+         <Field label="Company name *" error={errors.company}>
+           <input name="company" value={form.company} onChange={set} />
+diff --git a/FrontEnd/src/pages/worker/MyDay.jsx b/FrontEnd/src/pages/worker/MyDay.jsx
+index 658ae1e..73881b5 100644
+--- a/FrontEnd/src/pages/worker/MyDay.jsx
++++ b/FrontEnd/src/pages/worker/MyDay.jsx
+@@ -1,35 +1,41 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+-import { useAuth } from "../../AuthContext";
+-import { rules, tasks, weather, worksites } from "../../data/mock";
++import { api } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Badge from "../../components/Badge";
+ 
++// Short text for the checklist result
++export const readinessText = (ready) => (ready === true ? "Site ready" : ready === false ? "Site not ready" : "Checklist not submitted");
++
+ // FR-W1 today's tasks and current heat risk for the worker's site
+ export default function MyDay() {
+-  const { user } = useAuth();
+   const navigate = useNavigate();
+-  const [scenario, setScenario] = useState("normal"); // normal | empty | paused
++  const [day, setDay] = useState(null);
++  const [error, setError] = useState("");
++
++  useEffect(() => {
++    api("/my/day").then(setDay).catch((err) => setError(err.message));
++  }, []);
++
++  if (error) return <><PageTitle title="My Day" /><Banner type="danger">{error}</Banner></>;
++  if (!day) return <><PageTitle title="My Day" /><p>Loading...</p></>;
+ 
+-  const site = worksites.find((s) => s.id === user.siteId) || worksites[0];
+-  const w = weather[site.id];
+-  const myTasks = scenario === "empty" ? [] : tasks.filter((t) => t.workerId === user.id);
+-  const paused = scenario === "paused" || w.level === "High" || w.level === "Extreme";
+-  const restricted = `${rules.restricted.from}-${rules.restricted.to}`;
++  const { site, weather, restriction } = day;
++  const restricted = restriction ? `Restricted ${restriction.from}-${restriction.to}` : "No restricted period today";
+ 
+   return (
+     <div>
+       <PageTitle title="My Day" />
+-      {paused ? (
+-        <Banner type="danger">Outdoor work paused, follow your supervisor's instructions. Next restricted period {restricted}.</Banner>
++      {day.paused ? (
++        <Banner type="danger">Outdoor work paused, follow your supervisor's instructions. {restricted}.</Banner>
+       ) : (
+         <Banner>
+-          {site.name} / <Badge kind={w.level} /> HI {w.heatIndex} C / Site {w.readiness} / Restricted {restricted}
++          {site ? site.name : "No site assigned"} / {weather ? <><Badge kind={weather.level} /> HI {weather.heatIndex} C</> : "No weather data"} / {readinessText(day.ready)} / {restricted}
+         </Banner>
+       )}
+ 
+-      {myTasks.length === 0 ? (
++      {day.tasks.length === 0 ? (
+         <div className="card">No tasks assigned for today.</div>
+       ) : (
+         <div className="table-wrap">
+@@ -38,10 +44,10 @@ export default function MyDay() {
+               <tr><th>Task</th><th>Site</th><th>Time</th><th>My status</th></tr>
+             </thead>
+             <tbody>
+-              {myTasks.map((t) => (
++              {day.tasks.map((t) => (
+                 <tr key={t.id} className="clickable" onClick={() => navigate(`/tasks/${t.id}`)}>
+                   <td>{t.name}</td>
+-                  <td>{worksites.find((s) => s.id === t.siteId).name}</td>
++                  <td>{t.site.name}</td>
+                   <td>{t.start}-{t.end}</td>
+                   <td><Badge kind={t.status} /></td>
+                 </tr>
+@@ -54,8 +60,6 @@ export default function MyDay() {
+       <div className="actions">
+         <button className="btn" onClick={() => navigate("/conditions")}>View Conditions</button>
+         <button className="btn" onClick={() => navigate("/report-incident")}>Report Incident</button>
+-        <button className="btn" onClick={() => setScenario(scenario === "empty" ? "normal" : "empty")}>No tasks scenario</button>
+-        <button className="btn" onClick={() => setScenario(scenario === "paused" ? "normal" : "paused")}>Paused work scenario</button>
+       </div>
+       <p>Select an assignment to check in, take a break or finish your own work.</p>
+     </div>
+diff --git a/FrontEnd/src/pages/worker/ReportIncident.jsx b/FrontEnd/src/pages/worker/ReportIncident.jsx
+index b3effec..f40dd3d 100644
+--- a/FrontEnd/src/pages/worker/ReportIncident.jsx
++++ b/FrontEnd/src/pages/worker/ReportIncident.jsx
+@@ -1,3 +1,4 @@
++// TODO: Abdulaziz – submit to POST /api/incidents (multipart with "photo") and load sites and tasks from the API instead of mock data
+ import { useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useAuth } from "../../AuthContext";
+diff --git a/FrontEnd/src/pages/worker/TaskDetails.jsx b/FrontEnd/src/pages/worker/TaskDetails.jsx
+index 08fca22..edfae5d 100644
+--- a/FrontEnd/src/pages/worker/TaskDetails.jsx
++++ b/FrontEnd/src/pages/worker/TaskDetails.jsx
+@@ -1,96 +1,140 @@
+ import { useEffect, useState } from "react";
+ import { useNavigate, useParams } from "react-router-dom";
+-import { tasks, weather, worksites } from "../../data/mock";
+-import { nowTime } from "../../validate";
++import { api } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Badge from "../../components/Badge";
+ import Modal from "../../components/Modal";
+ import Field from "../../components/Field";
+-
+-// Seconds as HH:MM:SS for the break timer
++import { readinessText } from "./MyDay";
++
++// Seconds since midnight in Riyadh, used by the break timer
++const riyadhSeconds = () => {
++  const [h, m, s] = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Riyadh", hour12: false }).split(":").map(Number);
++  return h * 3600 + m * 60 + s;
++};
++const toSeconds = (hhmm) => Number(hhmm.slice(0, 2)) * 3600 + Number(hhmm.slice(3, 5)) * 60;
+ const fmt = (s) => [s / 3600, (s % 3600) / 60, s % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":");
+ 
++// Device location, or null if the browser cannot provide it (FR-W2, NFR-9: only read at check-in)
++const getLocation = () =>
++  new Promise((resolve) => {
++    if (!navigator.geolocation) return resolve(null);
++    navigator.geolocation.getCurrentPosition(
++      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
++      () => resolve(null),
++      { timeout: 8000 }
++    );
++  });
++
+ // FR-W2 check in, FR-W3 breaks, FR-W4 complete or couldn't finish
+ export default function TaskDetails() {
+   const { id } = useParams();
+   const navigate = useNavigate();
+-  const task = tasks.find((t) => t.id === id);
+-  const [status, setStatus] = useState(task?.status || "Scheduled");
++  const [data, setData] = useState(null); // { task, weather, ready }
++  const [error, setError] = useState("");
++  const [message, setMessage] = useState("");
+   const [modal, setModal] = useState(null); // location | complete | fail
++  const [locationMsg, setLocationMsg] = useState("");
++  const [coords, setCoords] = useState(null);
+   const [reason, setReason] = useState("");
+   const [note, setNote] = useState("");
+-  const [error, setError] = useState("");
+-  const [message, setMessage] = useState("");
+-  const [blocked, setBlocked] = useState(false);
+-  const [checkIn, setCheckIn] = useState("");
+-  const [breakStart, setBreakStart] = useState("");
+-  const [breaks, setBreaks] = useState(0);
+-  const [seconds, setSeconds] = useState(0);
++  const [fieldError, setFieldError] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [now, setNow] = useState(riyadhSeconds());
++
++  useEffect(() => {
++    api(`/tasks/${id}`).then(setData).catch((err) => setError(err.message));
++  }, [id]);
+ 
+-  // Break timer runs only while on break
++  const status = data?.task.myAssignment?.status;
++
++  // Break timer ticks only while on break
+   useEffect(() => {
+     if (status !== "On break") return;
+-    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
++    const timer = setInterval(() => setNow(riyadhSeconds()), 1000);
+     return () => clearInterval(timer);
+   }, [status]);
+ 
+-  if (!task) return <div className="card">Task not found.</div>;
+-
+-  const site = worksites.find((s) => s.id === task.siteId);
+-  const w = weather[site.id];
+-
+-  const doCheckIn = (flag) => {
+-    const time = nowTime();
+-    setCheckIn(time);
+-    setStatus("In progress");
+-    setMessage(`Checked in at ${time}${flag ? " (outside radius, flagged for your supervisor)" : ""}`);
+-    closeModal();
++  if (error) return <><PageTitle title="Assignment details" /><Banner type="danger">{error}</Banner></>;
++  if (!data) return <><PageTitle title="Assignment details" /><p>Loading...</p></>;
++
++  const { task, weather, ready } = data;
++  const mine = task.myAssignment;
++  const site = task.site;
++  const openBreak = mine.breaks.find((b) => !b.end);
++
++  const closeModal = () => { setModal(null); setReason(""); setFieldError(""); };
++
++  // Sends one action to the API and shows the updated task
++  const act = async (path, body) => {
++    setBusy(true);
++    setError("");
++    try {
++      const res = await api(`/tasks/${id}/${path}`, { method: "POST", body });
++      setData({ ...data, task: res.task });
++      setMessage(res.message);
++      setNow(riyadhSeconds());
++      closeModal();
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+-  const closeModal = () => { setModal(null); setReason(""); setError(""); };
+-
+-  const confirmLocation = () => {
+-    if (!reason.trim()) return setError("A reason is required to check in outside the radius");
+-    doCheckIn(true);
++  // Shows a server error either inside the open modal or as a page banner
++  const run = (fn) => fn().catch((err) => {
++    if (modal) return setFieldError(err.details[0]?.message || err.message);
++    setMessage("");
++    setError(err.message);
++  });
++
++  const checkIn = () => run(async () => {
++    const location = await getLocation();
++    setCoords(location);
++    try {
++      await act("check-in", location || {});
++    } catch (err) {
++      // Outside the 300 m radius: ask for a reason and send again
++      if (err.status !== 409 || !err.details.length) throw err;
++      setLocationMsg(err.message);
++      setModal("location");
++    }
++  });
++
++  const openLocationException = async () => {
++    setCoords(await getLocation());
++    setLocationMsg("Checking in away from the site is flagged for your supervisor.");
++    setModal("location");
+   };
+ 
+-  const startBreak = () => { setBreakStart(nowTime()); setSeconds(0); setStatus("On break"); setMessage(""); };
+-
+-  const endBreak = () => { setBreaks(breaks + 1); setStatus("In progress"); setMessage(`Break ended at ${nowTime()}`); };
+-
+-  const complete = () => {
+-    if (status === "On break") setBreaks(breaks + 1);
+-    setStatus("Completed");
+-    setMessage(`Task completed at ${nowTime()}`);
+-    closeModal();
++  const confirmLocation = () => {
++    if (!reason.trim()) return setFieldError("A reason is required to check in outside the radius");
++    run(() => act("check-in", { ...(coords || {}), reason }));
+   };
+ 
+   const fail = () => {
+-    if (!reason.trim()) return setError("A reason is required");
+-    setStatus("Incomplete");
+-    setMessage(`Marked incomplete: ${reason}`);
+-    closeModal();
++    if (!reason.trim()) return setFieldError("A reason is required");
++    run(() => act("incomplete", { reason }));
+   };
+ 
+   return (
+     <div>
+       <PageTitle title={status === "On break" ? "Break in progress" : "Assignment details"} />
+-      {blocked && <Banner type="danger">Outdoor work paused, follow your supervisor's instructions.</Banner>}
+       {status === "On break" && <Banner>You are on break. Outdoor work has not resumed.</Banner>}
+       {message && <Banner type="success">{message}</Banner>}
++      {error && <Banner type="danger">{error}</Banner>}
+ 
+       <div className="card">
+         <div className="row">
+           <div style={{ flex: 2 }}>
+-            <h2>{task.name} / Assignment {task.id}</h2>
++            <h2>{task.name}</h2>
+             <p>{site.name} | {site.project} Project | {task.start}-{task.end}</p>
+             <p className="big">My status: <Badge kind={status} /></p>
+-            {status === "On break" && <p className="big">Break started {breakStart} / Elapsed {fmt(seconds)}</p>}
+-            <p>Instructions: {task.instructions}</p>
+-            <p><Badge kind={w.level} /> HI {w.heatIndex} C / checklist {w.readiness}</p>
+-            <p>Check-in window {task.checkInWindow}</p>
+-            {checkIn && <p>Check-in {checkIn} / Previous breaks {breaks}</p>}
++            {openBreak && <p className="big">Break started {openBreak.start} / Elapsed {fmt(Math.max(0, now - toSeconds(openBreak.start)))}</p>}
++            {task.instructions && <p>Instructions: {task.instructions}</p>}
++            <p>{weather ? <><Badge kind={weather.level} /> HI {weather.heatIndex} C</> : "No weather data"} / {readinessText(ready)}</p>
++            <p>Check-in window {task.checkInWindow.from}-{task.checkInWindow.to}</p>
++            {mine.checkIn?.time && <p>Check-in {mine.checkIn.time} / Previous breaks {mine.breaks.filter((b) => b.end).length}</p>}
+             <div className="actions">
+               <button className="btn" onClick={() => navigate("/conditions")}>View Conditions</button>
+               <button className="btn" onClick={() => navigate("/report-incident")}>Report Incident</button>
+@@ -98,9 +142,9 @@ export default function TaskDetails() {
+           </div>
+           <div className="card muted" style={{ flex: 1, marginBottom: 0 }}>
+             <h3>Schematic site map</h3>
+-            <p className="big">{site.id} - {site.name}</p>
+-            <p>{site.lat}, {site.lng}</p>
+-            <small className="hint">Location accuracy is checked only when checking in.</small>
++            <p className="big">{site.name}</p>
++            <p>{site.location.lat.toFixed(3)} N, {site.location.lng.toFixed(3)} E</p>
++            <small className="hint">Location is read only when you check in.</small>
+           </div>
+         </div>
+       </div>
+@@ -108,21 +152,20 @@ export default function TaskDetails() {
+       <div className="actions">
+         {status === "Scheduled" && (
+           <>
+-            <button className="btn btn-primary" onClick={() => doCheckIn(false)} disabled={blocked}>Check In</button>
+-            <button className="btn" onClick={() => setModal("location")} disabled={blocked}>Location exception</button>
+-            <button className="btn" onClick={() => setBlocked(!blocked)}>Blocked work</button>
++            <button className="btn btn-primary" onClick={checkIn} disabled={busy}>Check In</button>
++            <button className="btn" onClick={openLocationException} disabled={busy}>Location exception</button>
+           </>
+         )}
+         {status === "In progress" && (
+           <>
+-            <button className="btn btn-primary" onClick={startBreak}>Start Break</button>
++            <button className="btn btn-primary" onClick={() => run(() => act("breaks/start"))} disabled={busy}>Start Break</button>
+             <button className="btn" onClick={() => setModal("complete")}>Mark Complete</button>
+             <button className="btn" onClick={() => setModal("fail")}>Couldn't finish</button>
+           </>
+         )}
+         {status === "On break" && (
+           <>
+-            <button className="btn btn-primary" onClick={endBreak}>End Break</button>
++            <button className="btn btn-primary" onClick={() => run(() => act("breaks/end"))} disabled={busy}>End Break</button>
+             <button className="btn" onClick={() => setModal("complete")}>Mark Complete</button>
+           </>
+         )}
+@@ -131,12 +174,12 @@ export default function TaskDetails() {
+ 
+       {modal === "location" && (
+         <Modal title="Outside the worksite radius" onClose={closeModal}>
+-          <Banner type="warning">You appear to be 1.2 km from the site. Check-ins are expected within 300 m.</Banner>
+-          <Field label="Reason *" error={error}>
++          <Banner type="warning">{locationMsg} Check-ins are expected within 300 m.</Banner>
++          <Field label="Reason *" error={fieldError}>
+             <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+           </Field>
+           <div className="actions">
+-            <button className="btn btn-primary" onClick={confirmLocation}>Check in anyway</button>
++            <button className="btn btn-primary" onClick={confirmLocation} disabled={busy}>Check in anyway</button>
+             <button className="btn" onClick={closeModal}>Cancel</button>
+           </div>
+         </Modal>
+@@ -144,13 +187,13 @@ export default function TaskDetails() {
+ 
+       {modal === "complete" && (
+         <Modal title="Complete your assignment" onClose={closeModal}>
+-          <p>{task.name} / {site.name} / Assignment {task.id}</p>
++          <p>{task.name} / {site.name}</p>
+           <p>Any open break closes at the same completion time.</p>
+-          <Field label="Completion note (optional)">
++          <Field label="Completion note (optional)" error={fieldError}>
+             <textarea value={note} onChange={(e) => setNote(e.target.value)} />
+           </Field>
+           <div className="actions">
+-            <button className="btn btn-primary" onClick={complete}>Confirm completion</button>
++            <button className="btn btn-primary" onClick={() => run(() => act("complete", { note }))} disabled={busy}>Confirm completion</button>
+             <button className="btn" onClick={closeModal}>Cancel</button>
+           </div>
+         </Modal>
+@@ -158,7 +201,7 @@ export default function TaskDetails() {
+ 
+       {modal === "fail" && (
+         <Modal title="Couldn't finish" onClose={closeModal}>
+-          <Field label="Reason *" error={error}>
++          <Field label="Reason *" error={fieldError}>
+             <select value={reason} onChange={(e) => setReason(e.target.value)}>
+               <option value="">Select a reason</option>
+               <option>Heat conditions</option>
+@@ -168,7 +211,7 @@ export default function TaskDetails() {
+             </select>
+           </Field>
+           <div className="actions">
+-            <button className="btn btn-danger" onClick={fail}>Mark Incomplete</button>
++            <button className="btn btn-danger" onClick={fail} disabled={busy}>Mark Incomplete</button>
+             <button className="btn" onClick={closeModal}>Cancel</button>
+           </div>
+         </Modal>
+diff --git a/FrontEnd/src/pages/worker/WorkConditions.jsx b/FrontEnd/src/pages/worker/WorkConditions.jsx
+index 422884c..076acee 100644
+--- a/FrontEnd/src/pages/worker/WorkConditions.jsx
++++ b/FrontEnd/src/pages/worker/WorkConditions.jsx
+@@ -1,31 +1,47 @@
+-import { useAuth } from "../../AuthContext";
+-import { riskIcons, rules, weather, worksites } from "../../data/mock";
++import { useEffect, useState } from "react";
++import { api } from "../../api";
++import { riskIcons } from "../../data/mock";
+ import PageTitle from "../../components/PageTitle";
+ import Badge from "../../components/Badge";
+ import Banner from "../../components/Banner";
++import { readinessText } from "./MyDay";
+ 
+ // FR-W1 current conditions for the worker's site
+ export default function WorkConditions() {
+-  const { user } = useAuth();
+-  const site = worksites.find((s) => s.id === user.siteId) || worksites[0];
+-  const w = weather[site.id];
++  const [day, setDay] = useState(null);
++  const [error, setError] = useState("");
++
++  useEffect(() => {
++    api("/my/day").then(setDay).catch((err) => setError(err.message));
++  }, []);
++
++  if (error) return <><PageTitle title="Work conditions" /><Banner type="danger">{error}</Banner></>;
++  if (!day) return <><PageTitle title="Work conditions" /><p>Loading...</p></>;
++
++  const { site, weather, restriction, thresholds: t } = day;
+ 
+   return (
+     <div>
+       <PageTitle title="Work conditions" />
+-      <Banner type="warning">Outdoor restriction today: {rules.restricted.from}-{rules.restricted.to} ({rules.restricted.startDate} - {rules.restricted.endDate}).</Banner>
++      {restriction
++        ? <Banner type="warning">Outdoor restriction today: {restriction.from}-{restriction.to}.</Banner>
++        : <Banner>No restricted period today.</Banner>}
+       <div className="card">
+-        <h2>{site.name} / {site.project}</h2>
+-        <p>Temperature {w.temp} C / Humidity {w.humidity}%</p>
+-        <p className="big">Heat index {w.heatIndex} C / <Badge kind={w.level} /></p>
+-        <p>Site {w.readiness} / Updated {w.updated}</p>
++        <h2>{site ? `${site.name} / ${site.project}` : "No site assigned"}</h2>
++        {weather ? (
++          <>
++            <p>Temperature {weather.temp} C / Humidity {weather.humidity}%</p>
++            <p className="big">Heat index {weather.heatIndex} C / <Badge kind={weather.level} /></p>
++            <p>{readinessText(day.ready)} / Updated {new Date(weather.fetchedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" })}</p>
++          </>
++        ) : <p>No weather data for this site yet.</p>}
+       </div>
+       <div className="card">
+         <h3>Risk levels</h3>
+         <div className="legend">
+           {Object.keys(riskIcons).map((level) => <Badge key={level} kind={level} />)}
+         </div>
+-        <p>Low below {rules.caution} C, Caution {rules.caution}-{rules.high - 1} C, High {rules.high}-{rules.extreme - 1} C, Extreme {rules.extreme} C and above.</p>
++        <p>Low below {t.caution} C, Caution {t.caution}-{t.high - 1} C, High {t.high}-{t.extreme - 1} C, Extreme {t.extreme} C and above.</p>
+       </div>
+     </div>
+   );
+diff --git a/FrontEnd/vite.config.js b/FrontEnd/vite.config.js
+index 9982072..0d793ef 100644
+--- a/FrontEnd/vite.config.js
++++ b/FrontEnd/vite.config.js
+@@ -4,4 +4,6 @@ import { defineConfig } from 'vite'
+ // https://vite.dev/config/
+ export default defineConfig({
+   plugins: [react()],
++  // Send /api calls to the Express server so the auth cookie stays same-origin in development
++  server: { proxy: { '/api': 'http://localhost:5050' } },
+ })
+diff --git a/README.md b/README.md
+index b5cb94b..9785a25 100644
+--- a/README.md
++++ b/README.md
+@@ -1,27 +1,47 @@
+ # HeatShield: Outdoor Work Safety Planner
+ 
+-SWE 363, Milestone 4 (Front-End). HeatShield helps outdoor-work companies plan shifts around heat risk.
++SWE 363 term project. HeatShield helps outdoor-work companies plan shifts around heat risk.
+ Workers see their tasks and conditions, supervisors plan shifts, check sites and follow incidents,
+ and administrators manage users and safety rules.
+ 
+-This is a **front-end only** prototype built with React. There is no backend or database: every screen
+-runs on fictional demo data in `FrontEnd/src/data/mock.js`. No API keys or environment variables are needed.
++- **Milestone 4 (front end):** React app in `FrontEnd/`.
++- **Milestone 5 (back end):** Node.js, Express and MongoDB REST API in `BackEnd/`. The front end calls it through `FrontEnd/src/api.js`.
++  Full setup, environment variables and API documentation are in [BackEnd/README.md](BackEnd/README.md).
+ 
+ ## Setup and run
+ 
+-Requires Node.js 18 or newer.
++Requires Node.js 18 or newer and a MongoDB database (MongoDB Atlas or local).
+ 
+ ```bash
++# 1. Back end (terminal 1)
++cd BackEnd
++npm install
++cp .env.example .env        # fill in MONGODB_URI and JWT_SECRET, never commit .env
++npm run seed                # demo data
++npm run dev                 # http://localhost:5050
++
++# 2. Front end (terminal 2)
+ cd FrontEnd
+ npm install
+-npm run dev       # http://localhost:5173
+-npm run build     # production build check
+-npm run lint      # oxlint
++npm run dev                 # http://localhost:5173, /api is forwarded to port 5050
+ ```
+ 
++Environment variables (details in [BackEnd/README.md](BackEnd/README.md#environment-variables)):
++
++| Variable | Required | Purpose |
++|---|---|---|
++| `MONGODB_URI` | yes | MongoDB connection string |
++| `JWT_SECRET` | yes | signs the login cookie |
++| `PORT` | no | API port, default 5050 |
++| `JWT_EXPIRES_IN` | no | session length, default 8h |
++| `CLIENT_URL` | no | front-end origin for CORS |
++| `WEATHER_API_URL` | no | Open-Meteo forecast URL, no key needed |
++
++Tests: `cd BackEnd && npm test` for unit tests. The Postman collection in `BackEnd/postman/` holds a request with an expected status for every route.
++
+ ## Usage
+ 
+-Log in with one of the demo accounts (password for all: `HeatDemo1!`):
++After `npm run seed`, log in with one of the demo accounts (password for all: `HeatDemo1!`):
+ 
+ | Email | Role | Home page |
+ |---|---|---|
+@@ -29,10 +49,10 @@ Log in with one of the demo accounts (password for all: `HeatDemo1!`):
+ | supervisor@heatshield.test | Supervisor | /dashboard |
+ | safety@heatshield.test | Safety Officer | /dashboard |
+ | admin@heatshield.test | Administrator | /users |
++| new.worker@heatshield.test | Worker, must change the temporary password first | /first-login |
+ 
+-Example flow: log in as the worker, open a task, check in, start and end a break, then mark it complete.
+-Log in as a supervisor to plan shifts, watch the Live Board and resolve incidents. Log in as the
+-administrator to add users and change safety rules. Layouts adapt to phone width.
++Example flow: log in as the worker, open the first task (it starts a few minutes after seeding), check in,
++start and end a break, then mark it complete. Reload the page: the status is kept in MongoDB.
+ 
+ ## Screens and requirements
+ 
+@@ -55,20 +75,25 @@ least 44 px tall with 16 px text.
+ 
+ ## Interactive features
+ 
+-Every screen is interactive on demo data: form validation with inline errors, modals for confirmations,
++Every screen is interactive: form validation with inline errors, modals for confirmations,
+ filters and search, status changes (check in, break, complete), charts drawn with plain SVG and divs,
+ print-friendly reports, and notifications that mark as read and link to their pages.
+-Changes live in memory only and reset when the page is reloaded.
++Login, registration, profile and the worker screens are saved in MongoDB through the API. The remaining
++screens are being switched from `mock.js` to the API by their owners during Milestone 5.
+ 
+ ## Built with
+ 
+-React 19, React Router 7, Vite, one plain CSS file (`src/styles.css`). No UI or chart libraries.
++Front end: React 19, React Router 7, Vite, one plain CSS file (`src/styles.css`). No UI or chart libraries.
+ See [FrontEnd/README.md](FrontEnd/README.md) for the folder structure and coding rules.
+ 
++Back end: Node.js, Express 5, MongoDB with Mongoose, bcryptjs, jsonwebtoken (HttpOnly cookie), express-validator,
++multer, Open-Meteo for weather. See [BackEnd/README.md](BackEnd/README.md).
++
+ ## Repository layout
+ 
+ ```
+-FrontEnd/        React app (src/pages, src/components, src/data/mock.js)
++BackEnd/         Express API (src/routes, controllers, models, middleware, services), see BackEnd/README.md
++FrontEnd/        React app (src/pages, src/components, src/api.js, src/data/mock.js)
+ AI-Declaration/  AI usage declaration
+ AI-Evidence/     AI conversations and generated artifacts
+ AI_USAGE.md      AI tools used and files affected

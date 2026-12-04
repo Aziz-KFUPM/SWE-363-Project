@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../AuthContext";
-import { company, roleLabels } from "../data/mock";
+import { api, fieldErrors } from "../api";
+import { roleLabels } from "../data/mock";
 import { isSaudiMobile, isStrongPassword, PASSWORD_HINT } from "../validate";
 import PageTitle from "../components/PageTitle";
 import Field from "../components/Field";
@@ -11,16 +12,17 @@ export default function Profile() {
   const { user, setUser } = useAuth();
   const [form, setForm] = useState({ name: user.name, phone: user.phone || "", language: user.language || "English", current: "", next: "", confirm: "" });
   const [errors, setErrors] = useState({});
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState("");
 
   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const changingPassword = form.current || form.next || form.confirm;
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    setSaved("");
     const err = {};
     if (!form.name.trim()) err.name = "This field is required";
     if (!isSaudiMobile(form.phone)) err.phone = "Use the Saudi mobile format +9665XXXXXXXX";
-    const changingPassword = form.current || form.next || form.confirm;
     if (changingPassword) {
       if (!form.current) err.current = "Current password is required";
       if (!isStrongPassword(form.next)) err.next = PASSWORD_HINT;
@@ -28,15 +30,23 @@ export default function Profile() {
     }
     setErrors(err);
     if (Object.keys(err).length) return;
-    setUser({ ...user, name: form.name, phone: form.phone, language: form.language });
-    setForm({ ...form, current: "", next: "", confirm: "" });
-    setSaved(true);
+    try {
+      const data = await api("/profile", { method: "PATCH", body: { name: form.name, phone: form.phone, language: form.language } });
+      setUser(data.user);
+      if (changingPassword) {
+        await api("/auth/change-password", { method: "POST", body: { currentPassword: form.current, newPassword: form.next, confirmPassword: form.confirm } });
+        setForm({ ...form, current: "", next: "", confirm: "" });
+      }
+      setSaved(changingPassword ? "Profile and password updated" : data.message);
+    } catch (err) {
+      setErrors(fieldErrors(err, { currentPassword: "current", newPassword: "next", confirmPassword: "confirm" }));
+    }
   };
 
   return (
     <form onSubmit={submit} noValidate>
       <PageTitle title="My profile" />
-      {saved && <Banner type="success">Profile updated</Banner>}
+      {saved && <Banner type="success">{saved}</Banner>}
       <div className="grid-2">
         <Field label="Full name *" error={errors.name}>
           <input name="name" value={form.name} onChange={set} />
@@ -47,7 +57,7 @@ export default function Profile() {
         <Field label="Email (read only)">
           <input value={user.email} readOnly />
         </Field>
-        <Field label="Preferred language">
+        <Field label="Preferred language" error={errors.language}>
           <select name="language" value={form.language} onChange={set}>
             <option>English</option>
             <option>Arabic</option>
@@ -65,7 +75,7 @@ export default function Profile() {
           <input name="confirm" type="password" value={form.confirm} onChange={set} />
         </Field>
       </div>
-      <p>Company: {company.name} / Role: {user.title || roleLabels[user.role]}</p>
+      <p>Company: {user.company?.name} / Role: {user.title || roleLabels[user.role]}</p>
       <div className="actions">
         <button className="btn btn-primary" type="submit">Save Profile</button>
       </div>

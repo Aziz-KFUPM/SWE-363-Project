@@ -25,7 +25,8 @@ import SafetyRules from "./pages/admin/SafetyRules";
 
 // Only lets the given role through, others go to their own home page
 function RoleRoute({ role }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
   return user.role === role ? <Outlet /> : <Navigate to={homeByRole[user.role]} replace />;
 }
