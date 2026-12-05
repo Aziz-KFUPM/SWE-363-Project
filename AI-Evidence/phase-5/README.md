@@ -9,8 +9,10 @@ artifacts/       what the AI produced, and the final version after our edits
 
 Zip this `phase-5/` folder as `Team [N] SWE 363-[SEC] - Phase 5 - AI Evidence.zip` once every member has added their entries.
 
-**Secrets:** no shared database credentials, JWT secrets, or private `.env` values were pasted into the AI chats. Local checks
-reported connection and configuration results without displaying the values. Placeholder and local test settings are not
+**Secrets:** no shared database credentials, JWT secrets, or private `.env` values were pasted into the AI chats, except in C05,
+where the shared `.env` was pasted so Claude Code could create the file. In C05 those values, and the member's personal email
+address (added to the session by the tool), are replaced with `[REDACTED]` by `redact_secrets.py`. Nothing else was changed. Local checks reported connection and configuration results without
+displaying the values. Placeholder and local test settings are not
 production credentials. If anything secret is found in the evidence, replace it with `[REDACTED]`.
 
 ## conversations/
@@ -39,7 +41,17 @@ python3 export_conversation.py conversations/C03-claude-code-session-2026-12-04.
 
 ### Abdulaziz Saleh
 
-<!-- TODO (Abdulaziz): add your conversations here as C05-..., or write "No AI used". -->
+- `C05-claude-code-session-2026-12-05.jsonl` – raw Claude Code session transcript (complete, machine format).
+- `C05-claude-code-session-2026-12-05.md` – the same session exported to readable Markdown.
+
+Both files are complete except for the `.env` values and a personal email address, which are replaced with `[REDACTED]`. Re-copy, re-export and
+redact after the last message (run from this folder):
+
+```bash
+cp ~/.claude/projects/-Users-azooz-Documents-KFUPM-26A-swe363-project-2-SWE-363-Project/0f4eea30-582b-4797-ba8d-4c4eb8467d05.jsonl conversations/C05-claude-code-session-2026-12-05.jsonl
+python3 export_conversation.py conversations/C05-claude-code-session-2026-12-05.jsonl conversations/C05-claude-code-session-2026-12-05.md
+python3 redact_secrets.py ../../BackEnd/.env conversations/C05-claude-code-session-2026-12-05.jsonl conversations/C05-claude-code-session-2026-12-05.md
+```
 
 ## artifacts/
 
@@ -66,4 +78,9 @@ python3 export_conversation.py conversations/C03-claude-code-session-2026-12-04.
 
 ### Abdulaziz Saleh
 
-<!-- TODO (Abdulaziz): add your artifacts here as A10-... (AI output before your edits, and your final version). -->
+- `A10-abdulaziz-claude-output/` – the code Claude Code wrote in C05: my back-end routes, validators, controllers,
+  models and services, photo upload, unit tests, Postman folder and fixtures, API docs, and my front-end pages.
+  `changes.diff` shows exactly what changed against commit `ae82837`, and `after/` holds the final files (no `.env`).
+  No manual edits were made after review.
+- My declaration block, my rows in Part C and `AI_USAGE.md`, these entries and `redact_secrets.py` were drafted by
+  Claude Code at the end of C05 (logged as A11).

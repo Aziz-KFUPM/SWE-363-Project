@@ -1,6 +1,8 @@
-import { Link, NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
-import { homeByRole, notifications, roleLabels } from "../data/mock";
+import { api } from "../api";
+import { homeByRole, roleLabels } from "../data/mock";
 
 const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Riyadh" });
 
@@ -17,14 +19,23 @@ const navByRole = {
 export default function Layout() {
   const { user, logout, loading } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [unread, setUnread] = useState(0);
+
+  // FR-N1 unread count: reloaded on every page change and when the Notifications page marks items read
+  useEffect(() => {
+    if (!user || user.mustChangePassword) return;
+    const load = () => api("/notifications").then((data) => setUnread(data.unread)).catch(() => {});
+    load();
+    window.addEventListener("notifications-changed", load);
+    return () => window.removeEventListener("notifications-changed", load);
+  }, [user, pathname]);
 
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
   if (user.mustChangePassword) return <Navigate to="/first-login" replace />;
 
   const role = user.title || roleLabels[user.role];
-  // TODO: Abdulaziz – read the unread count from GET /api/notifications instead of mock data
-  const unread = notifications.filter((n) => !n.read).length;
 
   return (
     <div className="app">

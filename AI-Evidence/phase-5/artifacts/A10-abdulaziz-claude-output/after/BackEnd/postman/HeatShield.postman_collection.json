@@ -1,0 +1,2337 @@
+{
+  "info": {
+    "name": "HeatShield API",
+    "description": "Run `npm run seed` in BackEnd first, then run the folders in order. Cookies are kept by Postman automatically.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5050/api"
+    },
+    {
+      "key": "taskId",
+      "value": ""
+    },
+    {
+      "key": "laterTaskId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Aziz – auth, profile, worker",
+      "item": [
+        {
+          "name": "Auth",
+          "item": [
+            {
+              "name": "Login – missing fields (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Login – wrong password (401, generic message)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 401\", () => pm.response.to.have.status(401));",
+                      "pm.test(\"generic message\", () => pm.expect(pm.response.json().error.message).to.eql(\"Incorrect email or password\"));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"worker@heatshield.test\",\n  \"password\": \"wrong\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Login – NoSQL injection attempt (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": {\n    \"$ne\": null\n  },\n  \"password\": {\n    \"$ne\": null\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Me – not logged in (401)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 401\", () => pm.response.to.have.status(401));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "me"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Register – invalid fields (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"companyName\": \"\",\n  \"name\": \"Sara\",\n  \"email\": \"bad\",\n  \"phone\": \"0551\",\n  \"password\": \"short\",\n  \"confirmPassword\": \"x\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Register – duplicate email (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"companyName\": \"Dup Co\",\n  \"name\": \"Sara Ahmad\",\n  \"email\": \"admin@heatshield.test\",\n  \"phone\": \"+966512345678\",\n  \"password\": \"Secure123\",\n  \"confirmPassword\": \"Secure123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Register – success (201)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 201\", () => pm.response.to.have.status(201));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"companyName\": \"Coastal Builders\",\n  \"name\": \"Mona Fahad\",\n  \"email\": \"mona{{$timestamp}}@coastal.test\",\n  \"phone\": \"+966512340000\",\n  \"password\": \"Secure123\",\n  \"confirmPassword\": \"Secure123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Logout (204)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 204\", () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "logout"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "First login – log in with temporary password",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                      "pm.test(\"must change password\", () => pm.expect(pm.response.json().user.mustChangePassword).to.be.true);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"new.worker@heatshield.test\",\n  \"password\": \"HeatDemo1!\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "First login – other routes blocked (403)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/my/day",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "my",
+                    "day"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "First login – weak password (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/change-password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "change-password"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"currentPassword\": \"HeatDemo1!\",\n  \"newPassword\": \"weak\",\n  \"confirmPassword\": \"other\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "First login – change password (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/change-password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "change-password"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"currentPassword\": \"HeatDemo1!\",\n  \"newPassword\": \"MyNewPass1\",\n  \"confirmPassword\": \"MyNewPass1\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Login – worker (200, sets HttpOnly cookie)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                      "pm.test(\"cookie set\", () => pm.expect(pm.cookies.has(\"token\")).to.be.true);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"worker@heatshield.test\",\n  \"password\": \"HeatDemo1!\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Me (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "me"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Profile",
+          "item": [
+            {
+              "name": "Get profile (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/profile",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "profile"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Update – email not allowed (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/profile",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "profile"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"new@mail.test\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Update – bad phone and language (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/profile",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "profile"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"phone\": \"0551234567\",\n  \"language\": \"French\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Update profile (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/profile",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "profile"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Ali Hassan\",\n  \"phone\": \"+966512345678\",\n  \"language\": \"English\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Change password – wrong current (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/change-password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "change-password"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"currentPassword\": \"bad\",\n  \"newPassword\": \"NewPass12\",\n  \"confirmPassword\": \"NewPass12\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Worker day and task actions",
+          "item": [
+            {
+              "name": "My day (200, saves taskId)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                      "const t = pm.response.json().tasks; if (t.length) { pm.collectionVariables.set(\"taskId\", t[0].id); pm.collectionVariables.set(\"laterTaskId\", t[t.length - 1].id); }"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/my/day",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "my",
+                    "day"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Task details (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Task details – bad id (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/123",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "123"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Task details – not found (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/64b000000000000000000000",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "64b000000000000000000000"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Start break before check-in (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/breaks/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "breaks",
+                    "start"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Check-in – outside time window (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{laterTaskId}}/check-in",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{laterTaskId}}",
+                    "check-in"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"lat\": 26.306,\n  \"lng\": 50.147\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Check-in – invalid latitude (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/check-in",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "check-in"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"lat\": 200,\n  \"lng\": 50.147\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Check-in – 1.1 km away without reason (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/check-in",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "check-in"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"lat\": 26.315,\n  \"lng\": 50.152\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Check-in at the site (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/check-in",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "check-in"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"lat\": 26.3061,\n  \"lng\": 50.1471\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Check-in twice (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/check-in",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "check-in"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"lat\": 26.3061,\n  \"lng\": 50.1471\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Start break (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/breaks/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "breaks",
+                    "start"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Start break again (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/breaks/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "breaks",
+                    "start"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "End break (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/breaks/end",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "breaks",
+                    "end"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Couldn't finish – no reason (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/incomplete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "incomplete"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Complete (200)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/complete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "complete"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"note\": \"Pump inspected; no equipment faults.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Complete again (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/tasks/{{taskId}}/complete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "tasks",
+                    "{{taskId}}",
+                    "complete"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Worker calls supervisor route (403)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/worksites",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "worksites"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Unknown route (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/nope",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "nope"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Abdulrahman – worksites, weather, tasks, checklists",
+      "description": "Tests the supervisor routes using a temporary worksite and the seeded supervisor and worker accounts.",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const name = pm.info.requestName;",
+              "const status = Number(name.match(/\\((\\d+)\\)$/)[1]);",
+              "pm.test(`status is ${status}`, () => pm.response.to.have.status(status));",
+              "if (pm.response.code === 200 && name.startsWith('Worker options')) {",
+              "  const date = new Date(Date.now() + 4 * 86400000);",
+              "  const restricted = new Date(Date.UTC(date.getUTCFullYear(), 6, 10));",
+              "  if (restricted <= date) restricted.setUTCFullYear(restricted.getUTCFullYear() + 1);",
+              "  pm.collectionVariables.set('svName', `Postman worksite ${Date.now()}`);",
+              "  pm.collectionVariables.set('svWorker', pm.response.json()[0].id);",
+              "  pm.collectionVariables.set('svDate', date.toISOString().slice(0, 10));",
+              "  pm.collectionVariables.set('svRestrictedDate', restricted.toISOString().slice(0, 10));",
+              "}",
+              "if (pm.response.code === 201 && name.startsWith('Create worksite')) pm.collectionVariables.set('svSite', pm.response.json().id);",
+              "if (pm.response.code === 201 && name.startsWith('Schedule task')) pm.collectionVariables.set('svTask', pm.response.json().id);",
+              "if (pm.response.code === 201 && name.startsWith('Submit checklist')) {",
+              "  const checklist = pm.response.json();",
+              "  pm.collectionVariables.set('svChecklistDate', checklist.date);",
+              "  pm.test('site is not ready', () => pm.expect(checklist.ready).to.eql(false));",
+              "}",
+              "if (pm.response.code === 200 && name.startsWith('Archive worksite')) {",
+              "  pm.test('one future task cancelled', () => pm.expect(pm.response.json().cancelledTasks).to.eql(1));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Log out (204)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" }
+        },
+        {
+          "name": "Worksites without a login (401)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites" }
+        },
+        {
+          "name": "Login as worker (200)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"worker@heatshield.test\",\"password\":\"HeatDemo1!\"}" }
+          }
+        },
+        {
+          "name": "Worker cannot open planner (403)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/tasks" }
+        },
+        {
+          "name": "Login as supervisor (200)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"supervisor@heatshield.test\",\"password\":\"HeatDemo1!\"}" }
+          }
+        },
+        {
+          "name": "Worker options (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/workers" }
+        },
+        {
+          "name": "Worksite missing required location (400)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/worksites",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Invalid site\"}" }
+          }
+        },
+        {
+          "name": "Create worksite (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/worksites",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"{{svName}}\",\"location\":{\"lat\":26.306,\"lng\":50.147},\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Duplicate worksite (409)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/worksites",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"{{svName}}\",\"location\":{\"lat\":26.306,\"lng\":50.147}}" }
+          }
+        },
+        {
+          "name": "Search worksites (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites?search=Postman" }
+        },
+        {
+          "name": "Read worksite (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/{{svSite}}" }
+        },
+        {
+          "name": "Read missing worksite (404)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/000000000000000000000000" }
+        },
+        {
+          "name": "Update worksite (200)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/worksites/{{svSite}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"project\":\"Pump replacement\"}" }
+          }
+        },
+        {
+          "name": "Weather dashboard (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/weather" }
+        },
+        {
+          "name": "Hourly forecast (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/weather/{{svSite}}/forecast" }
+        },
+        {
+          "name": "Refresh weather (200)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/weather/refresh" }
+        },
+        {
+          "name": "Schedule task (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Check pumps\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:00\",\"end\":\"07:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Double-booked worker (409)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Overlapping task\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:30\",\"end\":\"08:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Restricted period (409)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Restricted task\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svRestrictedDate}}\",\"start\":\"12:30\",\"end\":\"13:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Edit task (200)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/tasks/{{svTask}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"end\":\"07:30\"}" }
+          }
+        },
+        {
+          "name": "Planner tasks (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/tasks?site={{svSite}}&from={{svDate}}&to={{svDate}}" }
+        },
+        {
+          "name": "Cancel task (204)",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/tasks/{{svTask}}" }
+        },
+        {
+          "name": "Missing checklist answers (400)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/checklists",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"worksite\":\"{{svSite}}\",\"items\":[]}" }
+          }
+        },
+        {
+          "name": "Submit checklist (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/checklists",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"worksite\":\"{{svSite}}\",\"items\":[{\"name\":\"Drinking water\",\"answer\":\"No\"},{\"name\":\"Shaded area\",\"answer\":\"Yes\"},{\"name\":\"Separate rest area\",\"answer\":\"Yes\"},{\"name\":\"Protective equipment\",\"answer\":\"Yes\"},{\"name\":\"First-aid kit\",\"answer\":\"Yes\"}]}"
+            }
+          }
+        },
+        {
+          "name": "Read checklist (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/checklists?site={{svSite}}&date={{svChecklistDate}}" }
+        },
+        {
+          "name": "Schedule future task for archive (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Future shift\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:00\",\"end\":\"07:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Archive worksite (200)",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/worksites/{{svSite}}" }
+        }
+      ]
+    },
+    {
+      "name": "Abdulaziz – incidents, live board, reports, users, rules, notifications",
+      "description": "Tests incidents, live board, reports, users, rules and notifications with the seeded accounts. Run from the BackEnd folder so the photo files in postman/fixtures are found.",
+      "item": [
+        {
+          "name": "Log out (204)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        },
+        {
+          "name": "Notifications without a login (401)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notifications"
+          }
+        },
+        {
+          "name": "Login as worker (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"worker@heatshield.test\",\"password\":\"HeatDemo1!\"}"
+            }
+          }
+        },
+        {
+          "name": "Worker day for site and task (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/my/day"
+          }
+        },
+        {
+          "name": "Report incident with missing fields (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "not-an-id",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report incident with a text file as photo (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "{{abSite}}",
+                  "type": "text"
+                },
+                {
+                  "key": "type",
+                  "value": "Other",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Wrong file type",
+                  "type": "text"
+                },
+                {
+                  "key": "photo",
+                  "type": "file",
+                  "src": "postman/fixtures/not-an-image.txt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report incident at an unknown worksite (404)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "000000000000000000000000",
+                  "type": "text"
+                },
+                {
+                  "key": "type",
+                  "value": "Other",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Unknown site",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report incident with photo (201)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "{{abSite}}",
+                  "type": "text"
+                },
+                {
+                  "key": "task",
+                  "value": "{{abTask}}",
+                  "type": "text"
+                },
+                {
+                  "key": "type",
+                  "value": "Heat-related",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Worker felt dizzy near the pump, moved to shade.",
+                  "type": "text"
+                },
+                {
+                  "key": "photo",
+                  "type": "file",
+                  "src": "postman/fixtures/incident-photo.png"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Worker cannot list incidents (403)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents"
+          }
+        },
+        {
+          "name": "Worker notifications (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notifications"
+          }
+        },
+        {
+          "name": "Mark a notification that is not yours (404)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notifications/000000000000000000000000/read"
+          }
+        },
+        {
+          "name": "Login as supervisor (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"supervisor@heatshield.test\",\"password\":\"HeatDemo1!\"}"
+            }
+          }
+        },
+        {
+          "name": "Supervisor notifications (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notifications"
+          }
+        },
+        {
+          "name": "Mark notification read (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notifications/{{abNotification}}/read"
+          }
+        },
+        {
+          "name": "Mark notification with a bad id (400)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notifications/abc/read"
+          }
+        },
+        {
+          "name": "Mark all notifications read (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notifications/read-all"
+          }
+        },
+        {
+          "name": "List open incidents (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents?status=Open"
+          }
+        },
+        {
+          "name": "Incidents with end before start (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents?from=2026-12-10&to=2026-12-01"
+          }
+        },
+        {
+          "name": "Incident details (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}"
+          }
+        },
+        {
+          "name": "Incident photo (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/photo"
+          }
+        },
+        {
+          "name": "Incident not found (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents/000000000000000000000000"
+          }
+        },
+        {
+          "name": "Start review (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"In review\"}"
+            }
+          }
+        },
+        {
+          "name": "Start review twice (409)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"In review\"}"
+            }
+          }
+        },
+        {
+          "name": "Resolve without an action note (400)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"Resolved\",\"note\":\"ok\"}"
+            }
+          }
+        },
+        {
+          "name": "Add empty note (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\":\" \"}"
+            }
+          }
+        },
+        {
+          "name": "Add action note (201)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\":\"Moved the worker to the shaded rest area.\"}"
+            }
+          }
+        },
+        {
+          "name": "Resolve incident (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"Resolved\",\"note\":\"Worker rested 30 minutes and drank water before returning.\"}"
+            }
+          }
+        },
+        {
+          "name": "Resolve again (409)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"Resolved\",\"note\":\"Second resolution attempt.\"}"
+            }
+          }
+        },
+        {
+          "name": "Add note to a resolved incident (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\":\"Too late\"}"
+            }
+          }
+        },
+        {
+          "name": "Live board for today (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board"
+          }
+        },
+        {
+          "name": "Live board for the worker's site (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board?site={{abSite}}"
+          }
+        },
+        {
+          "name": "Live board with a bad date (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board?date=2026-13-40"
+          }
+        },
+        {
+          "name": "Live board for an unknown site (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board?site=000000000000000000000000"
+          }
+        },
+        {
+          "name": "Report for this month (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reports?from={{abMonthStart}}&to={{abToday}}"
+          }
+        },
+        {
+          "name": "Report without dates (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reports"
+          }
+        },
+        {
+          "name": "Report for an unknown site (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reports?from={{abMonthStart}}&to={{abToday}}&site=000000000000000000000000"
+          }
+        },
+        {
+          "name": "Supervisor reads rules (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/rules"
+          }
+        },
+        {
+          "name": "Supervisor cannot change rules (403)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":32,\"high\":40,\"extreme\":52}"
+            }
+          }
+        },
+        {
+          "name": "Supervisor cannot list users (403)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "Login as admin (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"admin@heatshield.test\",\"password\":\"HeatDemo1!\"}"
+            }
+          }
+        },
+        {
+          "name": "List users (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "Search workers (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users?role=worker&search=ali"
+          }
+        },
+        {
+          "name": "Create user with a weak password and bad role (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Test User\",\"email\":\"test.user@heatshield.test\",\"role\":\"boss\",\"password\":\"weak\"}"
+            }
+          }
+        },
+        {
+          "name": "Create user with a used email (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Copy\",\"email\":\"worker@heatshield.test\",\"role\":\"worker\",\"password\":\"TempPass1\"}"
+            }
+          }
+        },
+        {
+          "name": "Create user (201)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Postman Worker\",\"email\":\"postman.{{$timestamp}}@heatshield.test\",\"role\":\"worker\",\"password\":\"TempPass1\"}"
+            }
+          }
+        },
+        {
+          "name": "Make the user a safety officer (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/{{abUser}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"role\":\"supervisor\",\"title\":\"Safety Officer\"}"
+            }
+          }
+        },
+        {
+          "name": "Edit an unknown user (404)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/000000000000000000000000",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Nobody\"}"
+            }
+          }
+        },
+        {
+          "name": "Change your own role (409)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/{{abAdmin}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"role\":\"worker\"}"
+            }
+          }
+        },
+        {
+          "name": "Deactivate yourself (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{abAdmin}}/deactivate"
+          }
+        },
+        {
+          "name": "Deactivate user (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{abUser}}/deactivate"
+          }
+        },
+        {
+          "name": "Deactivate again (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{abUser}}/deactivate"
+          }
+        },
+        {
+          "name": "Read rules (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/rules"
+          }
+        },
+        {
+          "name": "Rules not increasing and period backwards (400)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":40,\"high\":35,\"extreme\":52,\"restrictedPeriods\":[{\"startDate\":\"2026-12-10\",\"endDate\":\"2026-12-01\",\"dailyStart\":\"15:00\",\"dailyEnd\":\"12:00\"}]}"
+            }
+          }
+        },
+        {
+          "name": "Preview rules without saving (200)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules?dryRun=true",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":33,\"high\":41,\"extreme\":53,\"restrictedPeriods\":[{\"startDate\":\"{{abTomorrow}}\",\"endDate\":\"{{abTomorrow}}\",\"dailyStart\":\"06:00\",\"dailyEnd\":\"09:00\"}]}"
+            }
+          }
+        },
+        {
+          "name": "Save rules (200)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":32,\"high\":40,\"extreme\":52,\"restrictedPeriods\":[]}"
+            }
+          }
+        },
+        {
+          "name": "Log out at the end (204)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        }
+      ],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const name = pm.info.requestName;",
+              "const status = Number(name.match(/\\((\\d+)\\)$/)[1]);",
+              "const body = () => pm.response.json();",
+              "pm.test(`status is ${status}`, () => pm.response.to.have.status(status));",
+              "if (pm.response.code !== status) return;",
+              "const set = (key, value) => pm.collectionVariables.set(key, value);",
+              "if (name.startsWith('Worker day')) {",
+              "  set('abSite', body().site.id);",
+              "  set('abTask', body().tasks[0] ? body().tasks[0].id : '');",
+              "  set('abToday', body().date);",
+              "  set('abMonthStart', body().date.slice(0, 8) + '01');",
+              "  const t = new Date(body().date + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 1);",
+              "  set('abTomorrow', t.toISOString().slice(0, 10));",
+              "}",
+              "if (name.startsWith('Report incident with photo')) {",
+              "  set('abIncident', body().incident.id);",
+              "  pm.test('weather snapshot and photo link added', () => { pm.expect(body().incident.ref).to.match(/^INC-\\d+$/); pm.expect(body().incident.photo.url).to.include('/photo'); });",
+              "}",
+              "if (name.startsWith('Supervisor notifications')) {",
+              "  pm.test('a new incident notification', () => pm.expect(body().notifications.some((n) => n.type === 'incident')).to.be.true);",
+              "  set('abNotification', body().notifications[0].id);",
+              "}",
+              "if (name.startsWith('Mark notification read')) pm.test('is read', () => pm.expect(body().read).to.be.true);",
+              "if (name.startsWith('Resolve incident')) pm.test('resolved with notes kept', () => { pm.expect(body().status).to.eql('Resolved'); pm.expect(body().notes.length).to.eql(3); });",
+              "if (name.startsWith('Live board for today')) pm.test('rows have a state', () => body().rows.forEach((r) => pm.expect(r.state).to.be.a('string')));",
+              "if (name.startsWith('Report for this month')) pm.test('summary has task and incident numbers', () => { pm.expect(body().tasks.scheduled).to.be.a('number'); pm.expect(body().incidents.byType).to.be.an('array'); });",
+              "if (name.startsWith('List users')) set('abAdmin', body().find((u) => u.email === 'admin@heatshield.test').id);",
+              "if (name.startsWith('Create user (201)')) {",
+              "  set('abUser', body().user.id);",
+              "  pm.test('must change the temporary password', () => pm.expect(body().user.mustChangePassword).to.be.true);",
+              "}",
+              "if (name.startsWith('Preview rules')) pm.test('nothing saved', () => pm.expect(body().saved).to.be.false);"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,10 @@
-// TODO: to be implemented by Abdulaziz – FR-SV7 Compliance reports
-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+import { query } from "express-validator";
+import { calendarDate } from "./tasks.validators.js";
 
-export const reportRules = [];
+// FR-SV7: a date range is required so a report always covers a known period
+export const reportRules = [
+  calendarDate(query("from", "Enter a valid start date (YYYY-MM-DD)")),
+  calendarDate(query("to", "Enter a valid end date (YYYY-MM-DD)")).bail()
+    .custom((to, { req }) => req.query.from <= to).withMessage("End date must be on or after the start date"),
+  query("site").optional().isString().bail().isMongoId().withMessage("Invalid site"),
+];

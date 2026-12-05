@@ -1,29 +1,51 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { company, rules, tasks } from "../../data/mock";
+import { api, fieldErrors } from "../../api";
 import PageTitle from "../../components/PageTitle";
 import Banner from "../../components/Banner";
 import Modal from "../../components/Modal";
 import Field from "../../components/Field";
 
-// Read the current thresholds each time the page opens
-const initial = () => ({
+const emptyPeriod = { startDate: "", endDate: "", dailyStart: "", dailyEnd: "" };
+const PERIOD_FIELDS = Object.keys(emptyPeriod);
+
+// Form values from the saved rules; the company may have one extra restricted period
+const toForm = (rules) => ({
   caution: String(rules.caution), high: String(rules.high), extreme: String(rules.extreme),
-  startDate: "2026-07-10", endDate: "2026-07-20", dailyStart: "11:30", dailyEnd: "15:30",
+  ...(rules.restrictedPeriods[0] || emptyPeriod),
 });
 
-// Future scheduled tasks that overlap the company restricted period
-const findConflicts = (f) =>
-  tasks.filter(
-    (t) => t.status === "Scheduled" && t.date >= company.demoDateIso && t.date >= f.startDate && t.date <= f.endDate && t.start < f.dailyEnd && t.end > f.dailyStart
-  );
+const toBody = (form) => ({
+  caution: Number(form.caution), high: Number(form.high), extreme: Number(form.extreme),
+  restrictedPeriods: PERIOD_FIELDS.some((k) => form[k]) ? [Object.fromEntries(PERIOD_FIELDS.map((k) => [k, form[k]]))] : [],
+});
+
+// Server errors for restrictedPeriods[0].startDate become startDate
+const toFieldErrors = (err) =>
+  Object.fromEntries(Object.entries(fieldErrors(err)).map(([k, v]) => [k.replace(/^restrictedPeriods\[0\]\./, ""), v]));
+
+const pretty = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+function ConflictList({ tasks }) {
+  return tasks.map((t, i) => (
+    <span key={t.id}>{i > 0 && ", "}<Link to="/planner">{t.name} at {t.site} ({t.date} {t.start}-{t.end})</Link></span>
+  ));
+}
 
 // FR-A2 configure heat-risk thresholds and company restricted periods
 export default function SafetyRules() {
-  const [form, setForm] = useState(initial);
+  const [rules, setRules] = useState(null);
+  const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
   const [preview, setPreview] = useState(null);
   const [saved, setSaved] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api("/rules")
+      .then((data) => { setRules(data); setForm(toForm(data)); })
+      .catch((err) => setErrors({ form: err.message }));
+  }, []);
 
   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
@@ -33,40 +55,70 @@ export default function SafetyRules() {
     ["caution", "high", "extreme"].forEach((k) => { if (form[k] === "" || isNaN(Number(form[k]))) err[k] = "Enter a number"; });
     if (!err.caution && !err.high && !(c < h)) err.high = "High must be greater than Caution";
     if (!err.high && !err.extreme && !(h < x)) err.extreme = "Extreme must be greater than High";
-    if (!form.startDate) err.startDate = "Start date is required";
-    if (!form.endDate || form.endDate <= form.startDate) err.endDate = "End date must be after start date";
-    if (!form.dailyStart) err.dailyStart = "Daily start is required";
-    if (!form.dailyEnd || form.dailyEnd <= form.dailyStart) err.dailyEnd = "Daily end must be after daily start";
+    // The company period is optional, but if one field is filled all four are needed
+    if (PERIOD_FIELDS.some((k) => form[k])) {
+      if (!form.startDate) err.startDate = "Start date is required";
+      if (!form.endDate || form.endDate < form.startDate) err.endDate = "End date must be on or after start date";
+      if (!form.dailyStart) err.dailyStart = "Daily start is required";
+      if (!form.dailyEnd || form.dailyEnd <= form.dailyStart) err.dailyEnd = "Daily end must be after daily start";
+    }
     setErrors(err);
     return Object.keys(err).length === 0;
   };
 
-  const openPreview = (e) => {
+  // The server lists the scheduled tasks that the new rules would conflict with, without saving
+  const openPreview = async (e) => {
     e.preventDefault();
     setSaved(null);
-    if (validate()) setPreview(findConflicts(form));
+    if (!validate()) return;
+    setBusy(true);
+    try {
+      setPreview(await api("/rules?dryRun=true", { method: "PUT", body: toBody(form) }));
+    } catch (err) {
+      setErrors({ form: err.message, ...toFieldErrors(err) });
+    } finally {
+      setBusy(false);
+    }
   };
 
-  // Apply the thresholds so the rest of the app uses the new risk levels
-  const confirmSave = () => {
-    Object.assign(rules, { caution: Number(form.caution), high: Number(form.high), extreme: Number(form.extreme) });
-    setSaved(preview);
-    setPreview(null);
+  const confirmSave = async () => {
+    setBusy(true);
+    try {
+      const result = await api("/rules", { method: "PUT", body: toBody(form) });
+      setRules(result.rules);
+      setForm(toForm(result.rules));
+      setSaved(result.conflicts);
+      setPreview(null);
+    } catch (err) {
+      setErrors({ form: err.message, ...toFieldErrors(err) });
+      setPreview(null);
+    } finally {
+      setBusy(false);
+    }
   };
+
+  if (!form) {
+    return (
+      <div>
+        <PageTitle title="Safety Rules" />
+        {errors.form && <Banner type="danger">{errors.form}</Banner>}
+      </div>
+    );
+  }
+
+  const m = rules.mandatory;
 
   return (
     <div>
       <PageTitle title="Safety Rules" />
-      <Banner type="info">Mandatory 2026 baseline: {rules.restricted.startDate}-{rules.restricted.endDate}, {rules.restricted.from}-{rules.restricted.to} daily. Read only.</Banner>
+      <Banner type="info">Mandatory {m.startDate.slice(0, 4)} baseline: {pretty(m.startDate)}-{pretty(m.endDate)}, {m.dailyStart}-{m.dailyEnd} daily. Read only.</Banner>
+      {errors.form && <Banner type="danger">{errors.form}</Banner>}
       {saved && (
         <Banner type={saved.length ? "warning" : "success"}>
           {saved.length ? (
-            <>
-              Rules updated, {saved.length} scheduled task{saved.length > 1 ? "s" : ""} now conflict:{" "}
-              {saved.map((t, i) => <span key={t.id}>{i > 0 && ", "}<Link to="/planner">{t.id} {t.name}</Link></span>)}. Supervisors have been notified.
-            </>
+            <>Rules updated, {saved.length} scheduled task{saved.length > 1 ? "s" : ""} now conflict: <ConflictList tasks={saved} />. Supervisors have been notified.</>
           ) : (
-            "Rules updated, no scheduled tasks conflict."
+            "Rules updated, no scheduled tasks conflict. Supervisors have been notified."
           )}
         </Banner>
       )}
@@ -99,27 +151,29 @@ export default function SafetyRules() {
           </Field>
         </div>
 
-        <p>Additional company rules may tighten restrictions; mandatory baseline cannot be weakened.</p>
+        <p>Additional company rules may tighten restrictions; mandatory baseline cannot be weakened. Leave the four period fields empty for no company period.</p>
         <p className="hint">Low &lt; Caution; Caution &lt;= HI &lt; High; High &lt;= HI &lt; Extreme; Extreme &gt;= threshold.</p>
 
         <div className="actions">
-          <button className="btn btn-primary" type="submit">Preview and save</button>
+          <button className="btn btn-primary" type="submit" disabled={busy}>Preview and save</button>
         </div>
       </form>
 
       {preview && (
         <Modal title="Preview rule changes" onClose={() => setPreview(null)}>
           <p>Thresholds: Caution {form.caution} C / High {form.high} C / Extreme {form.extreme} C</p>
-          <p>Company restriction: {form.startDate} to {form.endDate}, {form.dailyStart}-{form.dailyEnd} daily</p>
-          {preview.length ? (
+          <p>
+            Company restriction: {form.startDate ? `${form.startDate} to ${form.endDate}, ${form.dailyStart}-${form.dailyEnd} daily` : "none"}
+          </p>
+          {preview.conflicts.length ? (
             <Banner type="warning">
-              {preview.length} scheduled task{preview.length > 1 ? "s" : ""} will conflict: {preview.map((t) => `${t.id} (${t.date} ${t.start}-${t.end})`).join(", ")}
+              {preview.conflicts.length} scheduled task{preview.conflicts.length > 1 ? "s" : ""} will conflict: <ConflictList tasks={preview.conflicts} />
             </Banner>
           ) : (
             <Banner type="info">No scheduled tasks conflict with these rules.</Banner>
           )}
           <div className="actions">
-            <button className="btn btn-primary" onClick={confirmSave}>Save rules</button>
+            <button className="btn btn-primary" onClick={confirmSave} disabled={busy}>Save rules</button>
             <button className="btn" onClick={() => setPreview(null)}>Cancel</button>
           </div>
         </Modal>

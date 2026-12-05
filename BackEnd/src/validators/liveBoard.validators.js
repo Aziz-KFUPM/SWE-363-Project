@@ -1,4 +1,8 @@
-// TODO: to be implemented by Abdulaziz – FR-SV5 Monitor worker check-ins
-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+import { query } from "express-validator";
+import { calendarDate } from "./tasks.validators.js";
 
-export const liveBoardRules = [];
+// FR-SV5: both filters are optional; date defaults to today in the company time zone
+export const liveBoardRules = [
+  query("site").optional().isString().bail().isMongoId().withMessage("Invalid site"),
+  calendarDate(query("date", "Enter a valid date (YYYY-MM-DD)").optional()),
+];

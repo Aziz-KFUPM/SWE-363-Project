@@ -1,10 +1,10 @@
-// TODO: to be implemented by Abdulaziz – FR-A2 Configure safety rules
 import { Router } from "express";
 import validate from "../middleware/validate.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { updateRulesRules } from "../validators/rules.validators.js";
 import { getRules, updateRules } from "../controllers/rules.controller.js";
 
+// FR-A2 configure safety rules; supervisors may read them
 const router = Router();
 
 router.use(requireAuth);

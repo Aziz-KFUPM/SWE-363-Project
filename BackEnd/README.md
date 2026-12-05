@@ -100,7 +100,6 @@ to `errorHandler`, so controllers simply `throw new AppError(status, message)`.
   | 404 | Not found, or belongs to another company |
   | 409 | Conflicts with the current state |
   | 500 | Unexpected server error |
-  | 501 | Not implemented yet |
 - Authentication: `POST /api/auth/login` sets a JWT in an `HttpOnly`, `SameSite=Strict` cookie that expires
   after 8 hours. Passwords are hashed with bcrypt. Every query is limited to the user's company.
 - Dates are `YYYY-MM-DD` and times `HH:mm`, both in the company time zone (Asia/Riyadh).
@@ -109,11 +108,12 @@ to `errorHandler`, so controllers simply `throw new AppError(status, message)`.
 
 ## Testing
 
-- `npm test` runs unit tests for distance, time, check-in windows, heat index and scheduling checks.
+- `npm test` runs unit tests for distance, time, check-in windows, heat index, scheduling checks, live-board states and date ranges.
 - Postman: import `postman/HeatShield.postman_collection.json`, run `npm run seed`, then run the collection.
   Every request checks its expected status code. Seed again before each full run, because the run changes
   data (it completes a task and changes a password). The same file runs on the command line:
-  `npx newman run postman/HeatShield.postman_collection.json`.
+  `npx newman run postman/HeatShield.postman_collection.json`, from the `BackEnd` folder so the photo files in
+  `postman/fixtures/` are found.
 
 ---
 
@@ -324,37 +324,163 @@ Example: submit today's checklist. Any No sets `ready` to `false` on the saved r
 
 ### Incidents, live board, reports, users, rules, notifications – Abdulaziz (FR-W5, FR-SV5 to FR-SV7, FR-A1, FR-A2, FR-N1)
 
-> TODO: to be documented by Abdulaziz – for every route add the body, success response, errors and one example, like the sections above.
+All routes in this section need a login cookie (401 without one). Invalid IDs, inputs or date ranges return 400 with
+one message per field; records of another company return 404.
 
-| Method | Path | Auth | Purpose |
+#### Incidents (FR-W5, FR-SV6)
+
+| Method and path | Auth | Body or query | Success | Errors |
+|---|---|---|---|---|
+| POST `/incidents` | any user | multipart: `worksite`, `type`, `description` (max 1000), optional `task` and `photo` (JPG or PNG, max 5 MB) | 201 `{ message, incident }` with the next `ref` (`INC-018`) and the site's latest `weather` snapshot; supervisors are notified | 400 missing fields or wrong file type/size, 404 unknown site or task not at that site |
+| GET `/incidents?site=&status=&from=&to=` | supervisor, admin | all filters optional; `status` is `Open`, `In review` or `Resolved`; dates are report dates in the company time zone | 200 array, newest first | 400 bad filter or end before start |
+| GET `/incidents/:id` | supervisor, admin | – | 200 incident with `worksite`, `task`, `reporter`, `notes[]`, `reported: {date, time}` and `photo: {url}` or `null` | 404 |
+| GET `/incidents/:id/photo` | supervisor, admin | – | 200 the image | 404 no photo |
+| POST `/incidents/:id/notes` | supervisor, admin | `{ "text": "..." }` (1-1000) | 201 updated incident | 400 empty note, 409 already resolved |
+| PATCH `/incidents/:id/status` | supervisor, admin | `{ "status": "In review" }` or `{ "status": "Resolved", "note": "..." }` (10-1000) | 200 updated incident; the change is added to `notes`, written to the audit log, and resolving notifies the reporter | 400 missing or short note, 409 already in that status or resolved |
+
+Photos are saved in `uploads/` with a random file name and are only served through the photo route, so other
+companies and logged-out users cannot open them. If a report fails after the upload, the file is deleted.
+
+Example: resolve without an action note
+
+```bash
+curl -X PATCH http://localhost:5050/api/incidents/6b143c942c4bd8337ebab709/status -b cookies.txt \
+  -H "Content-Type: application/json" -d '{"status":"Resolved","note":"ok"}'
+# 400 { "error": { "message": "Validation failed", "details": [{ "field": "note", "message": "Enter the action taken (10-1000 characters)" }] } }
+```
+
+#### Live board (FR-SV5)
+
+| Method and path | Auth | Query | Success | Errors |
+|---|---|---|---|---|
+| GET `/live-board?site=&date=` | supervisor, admin | both optional; `date` defaults to today | 200 `{ date, time, rows, counts }` | 400 bad date, 404 unknown site |
+
+Each row is one worker on one task: `worker`, `task`, `site`, `state`, `event`, `checkIn`, `breaks` and `flags`
+(`Outside radius`, `Late check-in`). States:
+
+| State | When |
+|---|---|
+| Not checked in | before the task start |
+| Late | start passed, less than 30 minutes, no check-in |
+| Missed | 30 minutes after the start with no check-in; supervisors get one `missed-check-in` notification per worker and task, however often the board is opened |
+| In progress, On break, Completed, Incomplete | the worker's saved status |
+
+Late and Missed are worked out from the clock and not saved, so a worker can still check in during the rest of
+the check-in window (up to 60 minutes after the start); the row then changes to In progress with a `Late check-in` flag.
+
+```json
+{
+  "date": "2026-12-05",
+  "time": "19:30",
+  "rows": [
+    {
+      "id": "6b143c06a93e493069e35233-6b143c03a93e493069e3522a",
+      "worker": { "id": "6b143c03a93e493069e3522a", "name": "Fahad Aziz" },
+      "task": { "id": "6b143c06a93e493069e35233", "name": "Site inspection", "start": "17:59", "end": "18:59" },
+      "site": { "id": "6b143c05a93e493069e3522d", "name": "Worksite B" },
+      "state": "In progress",
+      "event": "Check-in 18:04",
+      "checkIn": { "time": "18:04", "distance": 1120, "reason": "Gate was locked, waited at the side entrance" },
+      "breaks": [],
+      "flags": ["Outside radius", "Late check-in"]
+    }
+  ],
+  "counts": { "Missed": 1, "In progress": 1, "Not checked in": 3 }
+}
+```
+
+#### Reports (FR-SV7)
+
+| Method and path | Auth | Query | Success | Errors |
+|---|---|---|---|---|
+| GET `/reports?from=&to=&site=` | supervisor, admin | `from` and `to` required, `site` optional | 200 summary (below) | 400 missing dates or end before start, 404 unknown site |
+
+The numbers come from two aggregation pipelines (`$facet`, `$unwind`, `$group`, `$lookup`, `$isoWeek`):
+- `tasks.scheduled`, `tasks.completed`: worker assignments on scheduled tasks in the range, and how many were completed.
+- `tasks.missed`: saved as Missed, or still not checked in 30 minutes after the start (same rule as the live board).
+- `tasks.highAuthorizations`: tasks saved at High risk with a written reason.
+- `tasks.checklistDone` / `checklistTotal`: site-days up to today with at least one task, and how many had a checklist.
+- `incidents.perWeek`, `incidents.byType`, `incidents.byStatus`: incident counts in the company time zone.
+
+```json
+{
+  "from": "2026-11-01", "to": "2026-12-31", "site": null,
+  "tasks": { "scheduled": 7, "completed": 0, "missed": 1, "highAuthorizations": 0, "checklistDone": 1, "checklistTotal": 1 },
+  "incidents": {
+    "total": 3,
+    "perWeek": [{ "year": 2026, "week": "W49", "count": 3 }],
+    "byType": [{ "type": "Equipment failure", "count": 1 }, { "type": "Heat-related", "count": 1 }, { "type": "Missing water or shade", "count": 1 }],
+    "byStatus": { "Open": 1, "Resolved": 2 }
+  },
+  "empty": false
+}
+```
+
+#### Users (FR-A1)
+
+All user routes are for administrators only (403 for other roles).
+
+| Method and path | Body or query | Success | Errors |
 |---|---|---|---|
-| POST | `/incidents` | any user | report incident, multipart with optional `photo` |
-| GET | `/incidents?site=&status=&from=&to=` | supervisor, admin | list |
-| GET | `/incidents/:id` | supervisor, admin | details |
-| POST | `/incidents/:id/notes` | supervisor, admin | add action note |
-| PATCH | `/incidents/:id/status` | supervisor, admin | review or resolve |
-| GET | `/live-board?site=&date=` | supervisor, admin | check-in status per worker |
-| GET | `/reports?from=&to=&site=` | supervisor, admin | compliance summary |
-| GET | `/users?search=&role=` | admin | list users |
-| POST | `/users` | admin | create user with temporary password |
-| PATCH | `/users/:id` | admin | edit user |
-| POST | `/users/:id/deactivate` | admin | deactivate user |
-| GET | `/rules` | admin, supervisor | safety rules |
-| PUT | `/rules` | admin | update rules |
-| GET | `/notifications` | any user | own notifications |
-| PATCH | `/notifications/:id/read` | any user | mark one read |
-| POST | `/notifications/read-all` | any user | mark all read |
+| GET `/users?search=&role=` | optional name/email search and `worker`, `supervisor` or `admin` | 200 array, active users first | 400 bad role |
+| POST `/users` | `name`, `email`, `role`, `password` (temporary, strong), optional `title` and `phone` | 201 `{ message, user }` with `mustChangePassword: true` | 400 invalid fields, 409 email in use |
+| PATCH `/users/:id` | any of `name`, `email`, `role`, `title` (`""` removes it), `phone` | 200 `{ message, user }` | 400 invalid fields or `password`/`status` sent, 404, 409 email in use or changing your own role |
+| POST `/users/:id/deactivate` | – | 200 `{ message, user }`; the user can no longer log in and is removed from worksite crews; past records stay | 404, 409 your own account or already inactive |
+
+A Safety Officer is a `supervisor` with `"title": "Safety Officer"`. Creating, editing and deactivating users is written to the audit log.
+
+```bash
+curl -X POST http://localhost:5050/api/users -b admin-cookies.txt -H "Content-Type: application/json" \
+  -d '{"name":"Test Worker","email":"test.worker@heatshield.test","role":"worker","password":"TempPass1"}'
+# 201 { "message": "User created. Give the temporary password in person; it must be changed at first login.", "user": { ..., "mustChangePassword": true } }
+```
+
+#### Safety rules (FR-A2)
+
+| Method and path | Auth | Body | Success | Errors |
+|---|---|---|---|---|
+| GET `/rules` | admin, supervisor | – | 200 `{ caution, high, extreme, restrictedPeriods, mandatory }` | |
+| PUT `/rules` | admin | `caution`, `high`, `extreme` (whole numbers 20-70, strictly increasing) and optional `restrictedPeriods: [{startDate, endDate, dailyStart, dailyEnd}]` (max 10) | 200 `{ saved: true, rules, conflicts }`; supervisors are notified, and again if tasks conflict; written to the audit log | 400 thresholds not increasing, end date before start, or daily end not after daily start; 403 supervisor |
+| PUT `/rules?dryRun=true` | admin | same | 200 `{ saved: false, rules, conflicts }`, nothing is saved | 400 as above |
+
+`mandatory` is the national ban (15 June to 15 September, 12:00-15:00). It is always applied and cannot be
+changed or removed. `restrictedPeriods` holds only the company's extra periods. `conflicts` lists upcoming scheduled tasks
+that fall inside any restricted period, so the administrator sees them in the preview before saving.
+
+```bash
+curl -X PUT "http://localhost:5050/api/rules?dryRun=true" -b admin-cookies.txt -H "Content-Type: application/json" \
+  -d '{"caution":33,"high":41,"extreme":53,"restrictedPeriods":[{"startDate":"2026-12-06","endDate":"2026-12-06","dailyStart":"06:00","dailyEnd":"09:00"}]}'
+```
+
+```json
+{
+  "saved": false,
+  "rules": { "caution": 33, "high": 41, "extreme": 53, "restrictedPeriods": [{ "startDate": "2026-12-06", "endDate": "2026-12-06", "dailyStart": "06:00", "dailyEnd": "09:00" }], "mandatory": { "startDate": "2026-06-15", "endDate": "2026-09-15", "dailyStart": "12:00", "dailyEnd": "15:00" } },
+  "conflicts": [{ "id": "6b143c06a93e493069e35234", "name": "Road patching", "date": "2026-12-06", "start": "07:00", "end": "10:00", "site": "Worksite A" }]
+}
+```
+
+#### Notifications (FR-N1)
+
+| Method and path | Auth | Success | Errors |
+|---|---|---|---|
+| GET `/notifications` | any user | 200 `{ unread, notifications }`, newest 50 | |
+| PATCH `/notifications/:id/read` | any user | 200 the notification with `read: true` | 400 bad id, 404 not found or not yours |
+| POST `/notifications/read-all` | any user | 200 `{ updated }` | |
+
+Notifications are created by the server for: new and changed task assignments (`task`), new incidents and resolved
+incidents (`incident`), missed check-ins (`missed-check-in`) and rule changes (`rules`). Each has a `link` to the page
+that shows it. Other modules send them through `services/notify.js`.
 
 ## Team workflow
 
-Every file starts with a `// TODO: to be implemented by <name>` line until its owner finishes it. Pull, edit only your own files, and push.
-Routes that are not built yet answer `501 Not implemented yet`. When the last one is done, delete `src/utils/notImplemented.js`.
+Every route is implemented. Each member owns the files below: pull, edit only your own files, and push.
 
 | Owner | Files |
 |---|---|
 | Aziz | `server.js`, `src/app.js`, `src/config/*`, `src/middleware/*` except `upload.js`, `src/utils/*`, models `Company`, `User`, routes, validators and controllers for `auth`, `profile`, `my`, `attendance`, services `geo`, `workday`, `src/seed/seed.js`, `tests/geo.test.js`, `tests/time.test.js` |
 | Abdulrahman | models `Worksite`, `WeatherReading`, `Task`, `Checklist`, routes, validators and controllers for `worksites`, `weather`, `tasks`, `checklists`, services `risk`, `weather`, `scheduling`, `tests/risk.test.js`, `tests/scheduling.test.js` |
-| Abdulaziz | models `Incident`, `Notification`, `AuditLog`, routes, validators and controllers for `incidents`, `liveBoard`, `reports`, `users`, `rules`, `notifications`, services `notify`, `audit`, `middleware/upload.js` |
+| Abdulaziz | models `Incident`, `Notification`, `AuditLog`, routes, validators and controllers for `incidents`, `liveBoard`, `reports`, `users`, `rules`, `notifications`, services `notify`, `audit`, `period`, `middleware/upload.js`, `tests/liveBoard.test.js`, `tests/period.test.js`, `postman/fixtures/` |
 
 The models written for teammates already hold the agreed fields, because the seed and the worker endpoints use them.
 Add validation and indexes freely, but do not rename fields without telling the team.

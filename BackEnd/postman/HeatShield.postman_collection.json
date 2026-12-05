@@ -1600,8 +1600,738 @@
     },
     {
       "name": "Abdulaziz – incidents, live board, reports, users, rules, notifications",
-      "description": "TODO: to be implemented by Abdulaziz – add a success and every error case for each route",
-      "item": []
+      "description": "Tests incidents, live board, reports, users, rules and notifications with the seeded accounts. Run from the BackEnd folder so the photo files in postman/fixtures are found.",
+      "item": [
+        {
+          "name": "Log out (204)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        },
+        {
+          "name": "Notifications without a login (401)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notifications"
+          }
+        },
+        {
+          "name": "Login as worker (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"worker@heatshield.test\",\"password\":\"HeatDemo1!\"}"
+            }
+          }
+        },
+        {
+          "name": "Worker day for site and task (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/my/day"
+          }
+        },
+        {
+          "name": "Report incident with missing fields (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "not-an-id",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report incident with a text file as photo (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "{{abSite}}",
+                  "type": "text"
+                },
+                {
+                  "key": "type",
+                  "value": "Other",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Wrong file type",
+                  "type": "text"
+                },
+                {
+                  "key": "photo",
+                  "type": "file",
+                  "src": "postman/fixtures/not-an-image.txt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report incident at an unknown worksite (404)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "000000000000000000000000",
+                  "type": "text"
+                },
+                {
+                  "key": "type",
+                  "value": "Other",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Unknown site",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report incident with photo (201)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "worksite",
+                  "value": "{{abSite}}",
+                  "type": "text"
+                },
+                {
+                  "key": "task",
+                  "value": "{{abTask}}",
+                  "type": "text"
+                },
+                {
+                  "key": "type",
+                  "value": "Heat-related",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Worker felt dizzy near the pump, moved to shade.",
+                  "type": "text"
+                },
+                {
+                  "key": "photo",
+                  "type": "file",
+                  "src": "postman/fixtures/incident-photo.png"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Worker cannot list incidents (403)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents"
+          }
+        },
+        {
+          "name": "Worker notifications (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notifications"
+          }
+        },
+        {
+          "name": "Mark a notification that is not yours (404)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notifications/000000000000000000000000/read"
+          }
+        },
+        {
+          "name": "Login as supervisor (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"supervisor@heatshield.test\",\"password\":\"HeatDemo1!\"}"
+            }
+          }
+        },
+        {
+          "name": "Supervisor notifications (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notifications"
+          }
+        },
+        {
+          "name": "Mark notification read (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notifications/{{abNotification}}/read"
+          }
+        },
+        {
+          "name": "Mark notification with a bad id (400)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notifications/abc/read"
+          }
+        },
+        {
+          "name": "Mark all notifications read (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notifications/read-all"
+          }
+        },
+        {
+          "name": "List open incidents (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents?status=Open"
+          }
+        },
+        {
+          "name": "Incidents with end before start (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents?from=2026-12-10&to=2026-12-01"
+          }
+        },
+        {
+          "name": "Incident details (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}"
+          }
+        },
+        {
+          "name": "Incident photo (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/photo"
+          }
+        },
+        {
+          "name": "Incident not found (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/incidents/000000000000000000000000"
+          }
+        },
+        {
+          "name": "Start review (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"In review\"}"
+            }
+          }
+        },
+        {
+          "name": "Start review twice (409)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"In review\"}"
+            }
+          }
+        },
+        {
+          "name": "Resolve without an action note (400)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"Resolved\",\"note\":\"ok\"}"
+            }
+          }
+        },
+        {
+          "name": "Add empty note (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\":\" \"}"
+            }
+          }
+        },
+        {
+          "name": "Add action note (201)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\":\"Moved the worker to the shaded rest area.\"}"
+            }
+          }
+        },
+        {
+          "name": "Resolve incident (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"Resolved\",\"note\":\"Worker rested 30 minutes and drank water before returning.\"}"
+            }
+          }
+        },
+        {
+          "name": "Resolve again (409)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"status\":\"Resolved\",\"note\":\"Second resolution attempt.\"}"
+            }
+          }
+        },
+        {
+          "name": "Add note to a resolved incident (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"text\":\"Too late\"}"
+            }
+          }
+        },
+        {
+          "name": "Live board for today (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board"
+          }
+        },
+        {
+          "name": "Live board for the worker's site (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board?site={{abSite}}"
+          }
+        },
+        {
+          "name": "Live board with a bad date (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board?date=2026-13-40"
+          }
+        },
+        {
+          "name": "Live board for an unknown site (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/live-board?site=000000000000000000000000"
+          }
+        },
+        {
+          "name": "Report for this month (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reports?from={{abMonthStart}}&to={{abToday}}"
+          }
+        },
+        {
+          "name": "Report without dates (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reports"
+          }
+        },
+        {
+          "name": "Report for an unknown site (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reports?from={{abMonthStart}}&to={{abToday}}&site=000000000000000000000000"
+          }
+        },
+        {
+          "name": "Supervisor reads rules (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/rules"
+          }
+        },
+        {
+          "name": "Supervisor cannot change rules (403)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":32,\"high\":40,\"extreme\":52}"
+            }
+          }
+        },
+        {
+          "name": "Supervisor cannot list users (403)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "Login as admin (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"admin@heatshield.test\",\"password\":\"HeatDemo1!\"}"
+            }
+          }
+        },
+        {
+          "name": "List users (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "Search workers (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users?role=worker&search=ali"
+          }
+        },
+        {
+          "name": "Create user with a weak password and bad role (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Test User\",\"email\":\"test.user@heatshield.test\",\"role\":\"boss\",\"password\":\"weak\"}"
+            }
+          }
+        },
+        {
+          "name": "Create user with a used email (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Copy\",\"email\":\"worker@heatshield.test\",\"role\":\"worker\",\"password\":\"TempPass1\"}"
+            }
+          }
+        },
+        {
+          "name": "Create user (201)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Postman Worker\",\"email\":\"postman.{{$timestamp}}@heatshield.test\",\"role\":\"worker\",\"password\":\"TempPass1\"}"
+            }
+          }
+        },
+        {
+          "name": "Make the user a safety officer (200)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/{{abUser}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"role\":\"supervisor\",\"title\":\"Safety Officer\"}"
+            }
+          }
+        },
+        {
+          "name": "Edit an unknown user (404)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/000000000000000000000000",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Nobody\"}"
+            }
+          }
+        },
+        {
+          "name": "Change your own role (409)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/{{abAdmin}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"role\":\"worker\"}"
+            }
+          }
+        },
+        {
+          "name": "Deactivate yourself (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{abAdmin}}/deactivate"
+          }
+        },
+        {
+          "name": "Deactivate user (200)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{abUser}}/deactivate"
+          }
+        },
+        {
+          "name": "Deactivate again (409)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{abUser}}/deactivate"
+          }
+        },
+        {
+          "name": "Read rules (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/rules"
+          }
+        },
+        {
+          "name": "Rules not increasing and period backwards (400)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":40,\"high\":35,\"extreme\":52,\"restrictedPeriods\":[{\"startDate\":\"2026-12-10\",\"endDate\":\"2026-12-01\",\"dailyStart\":\"15:00\",\"dailyEnd\":\"12:00\"}]}"
+            }
+          }
+        },
+        {
+          "name": "Preview rules without saving (200)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules?dryRun=true",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":33,\"high\":41,\"extreme\":53,\"restrictedPeriods\":[{\"startDate\":\"{{abTomorrow}}\",\"endDate\":\"{{abTomorrow}}\",\"dailyStart\":\"06:00\",\"dailyEnd\":\"09:00\"}]}"
+            }
+          }
+        },
+        {
+          "name": "Save rules (200)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"caution\":32,\"high\":40,\"extreme\":52,\"restrictedPeriods\":[]}"
+            }
+          }
+        },
+        {
+          "name": "Log out at the end (204)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        }
+      ],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const name = pm.info.requestName;",
+              "const status = Number(name.match(/\\((\\d+)\\)$/)[1]);",
+              "const body = () => pm.response.json();",
+              "pm.test(`status is ${status}`, () => pm.response.to.have.status(status));",
+              "if (pm.response.code !== status) return;",
+              "const set = (key, value) => pm.collectionVariables.set(key, value);",
+              "if (name.startsWith('Worker day')) {",
+              "  set('abSite', body().site.id);",
+              "  set('abTask', body().tasks[0] ? body().tasks[0].id : '');",
+              "  set('abToday', body().date);",
+              "  set('abMonthStart', body().date.slice(0, 8) + '01');",
+              "  const t = new Date(body().date + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 1);",
+              "  set('abTomorrow', t.toISOString().slice(0, 10));",
+              "}",
+              "if (name.startsWith('Report incident with photo')) {",
+              "  set('abIncident', body().incident.id);",
+              "  pm.test('weather snapshot and photo link added', () => { pm.expect(body().incident.ref).to.match(/^INC-\\d+$/); pm.expect(body().incident.photo.url).to.include('/photo'); });",
+              "}",
+              "if (name.startsWith('Supervisor notifications')) {",
+              "  pm.test('a new incident notification', () => pm.expect(body().notifications.some((n) => n.type === 'incident')).to.be.true);",
+              "  set('abNotification', body().notifications[0].id);",
+              "}",
+              "if (name.startsWith('Mark notification read')) pm.test('is read', () => pm.expect(body().read).to.be.true);",
+              "if (name.startsWith('Resolve incident')) pm.test('resolved with notes kept', () => { pm.expect(body().status).to.eql('Resolved'); pm.expect(body().notes.length).to.eql(3); });",
+              "if (name.startsWith('Live board for today')) pm.test('rows have a state', () => body().rows.forEach((r) => pm.expect(r.state).to.be.a('string')));",
+              "if (name.startsWith('Report for this month')) pm.test('summary has task and incident numbers', () => { pm.expect(body().tasks.scheduled).to.be.a('number'); pm.expect(body().incidents.byType).to.be.an('array'); });",
+              "if (name.startsWith('List users')) set('abAdmin', body().find((u) => u.email === 'admin@heatshield.test').id);",
+              "if (name.startsWith('Create user (201)')) {",
+              "  set('abUser', body().user.id);",
+              "  pm.test('must change the temporary password', () => pm.expect(body().user.mustChangePassword).to.be.true);",
+              "}",
+              "if (name.startsWith('Preview rules')) pm.test('nothing saved', () => pm.expect(body().saved).to.be.false);"
+            ]
+          }
+        }
+      ]
     }
   ]
 }
