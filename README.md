@@ -39,6 +39,19 @@ Environment variables (details in [BackEnd/README.md](BackEnd/README.md#environm
 
 Tests: `cd BackEnd && npm test` for unit tests. The Postman collection in `BackEnd/postman/` holds a request with an expected status for every route.
 
+## Deployment (Vercel)
+
+The app is deployed as two Vercel projects from this one repository.
+
+1. **Back end.** Import the repo in Vercel, set **Root Directory** to `BackEnd`; Vercel detects Express and runs `server.js` as a function.
+   Add the environment variables `MONGODB_URI`, `JWT_SECRET`, `WEATHER_API_URL` and `NODE_ENV=production` (secure cookie).
+   Check `https://<backend>.vercel.app/api/health` returns `{"status":"ok"}`.
+2. **Front end.** Import the repo again as a second project with **Root Directory** `FrontEnd` (Vite is detected).
+   In [FrontEnd/vercel.json](FrontEnd/vercel.json) replace `YOUR-BACKEND-PROJECT` with the back-end address.
+   Vercel then forwards `/api/*` to the back end, so the login cookie stays on the front-end domain, and sends every other path to `index.html` so page refreshes work.
+3. **MongoDB Atlas.** Vercel has no fixed IP address, so Network Access must allow `0.0.0.0/0`.
+4. Run `npm run seed` from your own computer (with your `.env`) to load demo data into the same database.
+
 ## Usage
 
 After `npm run seed`, log in with one of the demo accounts (password for all: `HeatDemo1!`):
