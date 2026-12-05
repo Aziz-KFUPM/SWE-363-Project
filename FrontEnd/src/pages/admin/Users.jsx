@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../../AuthContext";
-import { roleLabels, users } from "../../data/mock";
+import { api, fieldErrors } from "../../api";
+import { roleLabels } from "../../data/mock";
 import { isEmail, isStrongPassword, PASSWORD_HINT } from "../../validate";
 import PageTitle from "../../components/PageTitle";
 import Banner from "../../components/Banner";
@@ -11,32 +12,42 @@ import Field from "../../components/Field";
 // Role choices; Safety Officer is a supervisor with a title
 const roleOptions = ["Administrator", "Supervisor", "Safety Officer", "Worker"];
 const roleLabel = (u) => u.title || roleLabels[u.role];
-const toRole = (label) => (label === "Safety Officer" ? { role: "supervisor", title: label } : { role: label === "Administrator" ? "admin" : label.toLowerCase(), title: undefined });
+// An empty title tells the server to remove "Safety Officer" when the role changes
+const toRole = (label) => (label === "Safety Officer" ? { role: "supervisor", title: label } : { role: label === "Administrator" ? "admin" : label.toLowerCase(), title: "" });
 const emptyForm = { id: null, name: "", email: "", role: "", password: "" };
 
 // FR-A1 manage user accounts
 export default function Users() {
   const { user: me } = useAuth();
-  const [list, setList] = useState(users);
+  const [list, setList] = useState([]);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
-  const [selectedId, setSelectedId] = useState(2);
+  const [selectedId, setSelectedId] = useState(null);
   const [modal, setModal] = useState(null); // form | deactivate
   const [form, setForm] = useState(emptyForm);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api("/users").then(setList).catch((err) => setError(err.message));
+  }, []);
 
   const shown = list.filter(
     (u) => (u.name + u.email).toLowerCase().includes(search.toLowerCase()) && (roleFilter === "All" || roleLabel(u) === roleFilter)
   );
   const sel = list.find((u) => u.id === selectedId);
-  const isMe = sel && (sel.id === me.id || sel.email === me.email);
+  const isMe = sel && sel.id === me.id;
 
   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
   const openAdd = () => { setForm(emptyForm); setErrors({}); setModal("form"); };
   const openEdit = () => { setForm({ id: sel.id, name: sel.name, email: sel.email, role: roleLabel(sel), password: "" }); setErrors({}); setModal("form"); };
 
-  const save = (e) => {
+  // Puts the saved user from the server into the table
+  const keep = (saved) => setList((old) => (old.some((u) => u.id === saved.id) ? old.map((u) => (u.id === saved.id ? saved : u)) : [...old, saved]));
+
+  const save = async (e) => {
     e.preventDefault();
     const err = {};
     const email = form.email.trim().toLowerCase();
@@ -48,27 +59,42 @@ export default function Users() {
     setErrors(err);
     if (Object.keys(err).length) return;
     const data = { name: form.name.trim(), email, ...toRole(form.role) };
-    if (form.id) {
-      setList(list.map((u) => (u.id === form.id ? { ...u, ...data } : u)));
-      setMessage("User updated");
-    } else {
-      const id = Date.now();
-      setList([...list, { ...data, id, phone: "", status: "Active" }]);
-      setSelectedId(id);
-      setMessage("User created. Give the temporary password in person; it must be changed at first login.");
+    setBusy(true);
+    try {
+      const result = form.id
+        ? await api(`/users/${form.id}`, { method: "PATCH", body: data })
+        : await api("/users", { method: "POST", body: { ...data, title: data.title || undefined, password: form.password } });
+      keep(result.user);
+      setSelectedId(result.user.id);
+      setMessage(result.message);
+      setModal(null);
+    } catch (err) {
+      const fields = fieldErrors(err);
+      setErrors(Object.keys(fields).length ? fields : { form: err.message });
+    } finally {
+      setBusy(false);
     }
-    setModal(null);
   };
 
-  const deactivate = () => {
-    setList(list.map((u) => (u.id === sel.id ? { ...u, status: "Inactive" } : u)));
-    setMessage("User deactivated");
-    setModal(null);
+  const deactivate = async () => {
+    setBusy(true);
+    try {
+      const result = await api(`/users/${sel.id}/deactivate`, { method: "POST" });
+      keep(result.user);
+      setMessage(result.message);
+      setError("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+      setModal(null);
+    }
   };
 
   return (
     <div>
       <PageTitle title="User Management" />
+      {error && <Banner type="danger">{error}</Banner>}
       {message && <Banner type="success">{message}</Banner>}
       <div className="row" style={{ alignItems: "flex-end" }}>
         <div className="actions" style={{ margin: "0 0 18px", flex: "0 0 auto", minWidth: 0 }}>
@@ -117,6 +143,7 @@ export default function Users() {
       {modal === "form" && (
         <Modal title={form.id ? "Edit user" : "Add user"} onClose={() => setModal(null)}>
           <form onSubmit={save} noValidate>
+            {errors.form && <Banner type="danger">{errors.form}</Banner>}
             <Field label="Full name *" error={errors.name}>
               <input name="name" value={form.name} onChange={set} />
             </Field>
@@ -135,7 +162,7 @@ export default function Users() {
               </Field>
             )}
             <div className="actions">
-              <button className="btn btn-primary" type="submit">{form.id ? "Save" : "Create"}</button>
+              <button className="btn btn-primary" type="submit" disabled={busy}>{form.id ? "Save" : "Create"}</button>
               <button className="btn" type="button" onClick={() => setModal(null)}>Cancel</button>
             </div>
           </form>
@@ -150,7 +177,7 @@ export default function Users() {
             <p>{sel.name} will no longer be able to log in. Their past records are kept.</p>
           )}
           <div className="actions">
-            {!isMe && <button className="btn btn-danger" onClick={deactivate}>Confirm deactivate</button>}
+            {!isMe && <button className="btn btn-danger" onClick={deactivate} disabled={busy}>Confirm deactivate</button>}
             <button className="btn" onClick={() => setModal(null)}>Cancel</button>
           </div>
         </Modal>

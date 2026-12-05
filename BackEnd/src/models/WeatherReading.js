@@ -1,4 +1,3 @@
-// TODO: to be implemented by Abdulrahman – FR-SV2 cached weather per site (fields agreed in the plan; extend but do not rename)
 import mongoose from "mongoose";
 import jsonOptions from "../utils/jsonOptions.js";
 
@@ -15,6 +14,7 @@ const hourSchema = new mongoose.Schema({
 const weatherReadingSchema = new mongoose.Schema({
   worksite: { type: mongoose.Schema.Types.ObjectId, ref: "Worksite", required: true },
   fetchedAt: { type: Date, default: Date.now },
+  location: { lat: Number, lng: Number },
   current: {
     temp: Number,
     humidity: Number,

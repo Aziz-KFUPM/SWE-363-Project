@@ -91,8 +91,8 @@ least 44 px tall with 16 px text.
 Every screen is interactive: form validation with inline errors, modals for confirmations,
 filters and search, status changes (check in, break, complete), charts drawn with plain SVG and divs,
 print-friendly reports, and notifications that mark as read and link to their pages.
-Login, registration, profile and the worker screens are saved in MongoDB through the API. The remaining
-screens are being switched from `mock.js` to the API by their owners during Milestone 5.
+Every screen reads and saves its data in MongoDB through the API. `src/data/mock.js` now only holds shared
+constants such as role labels, risk icons and checklist items.
 
 ## Built with
 

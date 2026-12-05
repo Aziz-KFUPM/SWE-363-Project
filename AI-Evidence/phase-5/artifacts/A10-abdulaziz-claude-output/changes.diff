@@ -1,0 +1,3289 @@
+diff --git a/BackEnd/README.md b/BackEnd/README.md
+index 7ef2bf7..8976e17 100644
+--- a/BackEnd/README.md
++++ b/BackEnd/README.md
+@@ -100,7 +100,6 @@ to `errorHandler`, so controllers simply `throw new AppError(status, message)`.
+   | 404 | Not found, or belongs to another company |
+   | 409 | Conflicts with the current state |
+   | 500 | Unexpected server error |
+-  | 501 | Not implemented yet |
+ - Authentication: `POST /api/auth/login` sets a JWT in an `HttpOnly`, `SameSite=Strict` cookie that expires
+   after 8 hours. Passwords are hashed with bcrypt. Every query is limited to the user's company.
+ - Dates are `YYYY-MM-DD` and times `HH:mm`, both in the company time zone (Asia/Riyadh).
+@@ -109,11 +108,12 @@ to `errorHandler`, so controllers simply `throw new AppError(status, message)`.
+ 
+ ## Testing
+ 
+-- `npm test` runs unit tests for distance, time, check-in windows, heat index and scheduling checks.
++- `npm test` runs unit tests for distance, time, check-in windows, heat index, scheduling checks, live-board states and date ranges.
+ - Postman: import `postman/HeatShield.postman_collection.json`, run `npm run seed`, then run the collection.
+   Every request checks its expected status code. Seed again before each full run, because the run changes
+   data (it completes a task and changes a password). The same file runs on the command line:
+-  `npx newman run postman/HeatShield.postman_collection.json`.
++  `npx newman run postman/HeatShield.postman_collection.json`, from the `BackEnd` folder so the photo files in
++  `postman/fixtures/` are found.
+ 
+ ---
+ 
+@@ -324,37 +324,163 @@ Example: submit today's checklist. Any No sets `ready` to `false` on the saved r
+ 
+ ### Incidents, live board, reports, users, rules, notifications – Abdulaziz (FR-W5, FR-SV5 to FR-SV7, FR-A1, FR-A2, FR-N1)
+ 
+-> TODO: to be documented by Abdulaziz – for every route add the body, success response, errors and one example, like the sections above.
++All routes in this section need a login cookie (401 without one). Invalid IDs, inputs or date ranges return 400 with
++one message per field; records of another company return 404.
+ 
+-| Method | Path | Auth | Purpose |
++#### Incidents (FR-W5, FR-SV6)
++
++| Method and path | Auth | Body or query | Success | Errors |
++|---|---|---|---|---|
++| POST `/incidents` | any user | multipart: `worksite`, `type`, `description` (max 1000), optional `task` and `photo` (JPG or PNG, max 5 MB) | 201 `{ message, incident }` with the next `ref` (`INC-018`) and the site's latest `weather` snapshot; supervisors are notified | 400 missing fields or wrong file type/size, 404 unknown site or task not at that site |
++| GET `/incidents?site=&status=&from=&to=` | supervisor, admin | all filters optional; `status` is `Open`, `In review` or `Resolved`; dates are report dates in the company time zone | 200 array, newest first | 400 bad filter or end before start |
++| GET `/incidents/:id` | supervisor, admin | – | 200 incident with `worksite`, `task`, `reporter`, `notes[]`, `reported: {date, time}` and `photo: {url}` or `null` | 404 |
++| GET `/incidents/:id/photo` | supervisor, admin | – | 200 the image | 404 no photo |
++| POST `/incidents/:id/notes` | supervisor, admin | `{ "text": "..." }` (1-1000) | 201 updated incident | 400 empty note, 409 already resolved |
++| PATCH `/incidents/:id/status` | supervisor, admin | `{ "status": "In review" }` or `{ "status": "Resolved", "note": "..." }` (10-1000) | 200 updated incident; the change is added to `notes`, written to the audit log, and resolving notifies the reporter | 400 missing or short note, 409 already in that status or resolved |
++
++Photos are saved in `uploads/` with a random file name and are only served through the photo route, so other
++companies and logged-out users cannot open them. If a report fails after the upload, the file is deleted.
++
++Example: resolve without an action note
++
++```bash
++curl -X PATCH http://localhost:5050/api/incidents/6b143c942c4bd8337ebab709/status -b cookies.txt \
++  -H "Content-Type: application/json" -d '{"status":"Resolved","note":"ok"}'
++# 400 { "error": { "message": "Validation failed", "details": [{ "field": "note", "message": "Enter the action taken (10-1000 characters)" }] } }
++```
++
++#### Live board (FR-SV5)
++
++| Method and path | Auth | Query | Success | Errors |
++|---|---|---|---|---|
++| GET `/live-board?site=&date=` | supervisor, admin | both optional; `date` defaults to today | 200 `{ date, time, rows, counts }` | 400 bad date, 404 unknown site |
++
++Each row is one worker on one task: `worker`, `task`, `site`, `state`, `event`, `checkIn`, `breaks` and `flags`
++(`Outside radius`, `Late check-in`). States:
++
++| State | When |
++|---|---|
++| Not checked in | before the task start |
++| Late | start passed, less than 30 minutes, no check-in |
++| Missed | 30 minutes after the start with no check-in; supervisors get one `missed-check-in` notification per worker and task, however often the board is opened |
++| In progress, On break, Completed, Incomplete | the worker's saved status |
++
++Late and Missed are worked out from the clock and not saved, so a worker can still check in during the rest of
++the check-in window (up to 60 minutes after the start); the row then changes to In progress with a `Late check-in` flag.
++
++```json
++{
++  "date": "2026-12-05",
++  "time": "19:30",
++  "rows": [
++    {
++      "id": "6b143c06a93e493069e35233-6b143c03a93e493069e3522a",
++      "worker": { "id": "6b143c03a93e493069e3522a", "name": "Fahad Aziz" },
++      "task": { "id": "6b143c06a93e493069e35233", "name": "Site inspection", "start": "17:59", "end": "18:59" },
++      "site": { "id": "6b143c05a93e493069e3522d", "name": "Worksite B" },
++      "state": "In progress",
++      "event": "Check-in 18:04",
++      "checkIn": { "time": "18:04", "distance": 1120, "reason": "Gate was locked, waited at the side entrance" },
++      "breaks": [],
++      "flags": ["Outside radius", "Late check-in"]
++    }
++  ],
++  "counts": { "Missed": 1, "In progress": 1, "Not checked in": 3 }
++}
++```
++
++#### Reports (FR-SV7)
++
++| Method and path | Auth | Query | Success | Errors |
++|---|---|---|---|---|
++| GET `/reports?from=&to=&site=` | supervisor, admin | `from` and `to` required, `site` optional | 200 summary (below) | 400 missing dates or end before start, 404 unknown site |
++
++The numbers come from two aggregation pipelines (`$facet`, `$unwind`, `$group`, `$lookup`, `$isoWeek`):
++- `tasks.scheduled`, `tasks.completed`: worker assignments on scheduled tasks in the range, and how many were completed.
++- `tasks.missed`: saved as Missed, or still not checked in 30 minutes after the start (same rule as the live board).
++- `tasks.highAuthorizations`: tasks saved at High risk with a written reason.
++- `tasks.checklistDone` / `checklistTotal`: site-days up to today with at least one task, and how many had a checklist.
++- `incidents.perWeek`, `incidents.byType`, `incidents.byStatus`: incident counts in the company time zone.
++
++```json
++{
++  "from": "2026-11-01", "to": "2026-12-31", "site": null,
++  "tasks": { "scheduled": 7, "completed": 0, "missed": 1, "highAuthorizations": 0, "checklistDone": 1, "checklistTotal": 1 },
++  "incidents": {
++    "total": 3,
++    "perWeek": [{ "year": 2026, "week": "W49", "count": 3 }],
++    "byType": [{ "type": "Equipment failure", "count": 1 }, { "type": "Heat-related", "count": 1 }, { "type": "Missing water or shade", "count": 1 }],
++    "byStatus": { "Open": 1, "Resolved": 2 }
++  },
++  "empty": false
++}
++```
++
++#### Users (FR-A1)
++
++All user routes are for administrators only (403 for other roles).
++
++| Method and path | Body or query | Success | Errors |
+ |---|---|---|---|
+-| POST | `/incidents` | any user | report incident, multipart with optional `photo` |
+-| GET | `/incidents?site=&status=&from=&to=` | supervisor, admin | list |
+-| GET | `/incidents/:id` | supervisor, admin | details |
+-| POST | `/incidents/:id/notes` | supervisor, admin | add action note |
+-| PATCH | `/incidents/:id/status` | supervisor, admin | review or resolve |
+-| GET | `/live-board?site=&date=` | supervisor, admin | check-in status per worker |
+-| GET | `/reports?from=&to=&site=` | supervisor, admin | compliance summary |
+-| GET | `/users?search=&role=` | admin | list users |
+-| POST | `/users` | admin | create user with temporary password |
+-| PATCH | `/users/:id` | admin | edit user |
+-| POST | `/users/:id/deactivate` | admin | deactivate user |
+-| GET | `/rules` | admin, supervisor | safety rules |
+-| PUT | `/rules` | admin | update rules |
+-| GET | `/notifications` | any user | own notifications |
+-| PATCH | `/notifications/:id/read` | any user | mark one read |
+-| POST | `/notifications/read-all` | any user | mark all read |
++| GET `/users?search=&role=` | optional name/email search and `worker`, `supervisor` or `admin` | 200 array, active users first | 400 bad role |
++| POST `/users` | `name`, `email`, `role`, `password` (temporary, strong), optional `title` and `phone` | 201 `{ message, user }` with `mustChangePassword: true` | 400 invalid fields, 409 email in use |
++| PATCH `/users/:id` | any of `name`, `email`, `role`, `title` (`""` removes it), `phone` | 200 `{ message, user }` | 400 invalid fields or `password`/`status` sent, 404, 409 email in use or changing your own role |
++| POST `/users/:id/deactivate` | – | 200 `{ message, user }`; the user can no longer log in and is removed from worksite crews; past records stay | 404, 409 your own account or already inactive |
++
++A Safety Officer is a `supervisor` with `"title": "Safety Officer"`. Creating, editing and deactivating users is written to the audit log.
++
++```bash
++curl -X POST http://localhost:5050/api/users -b admin-cookies.txt -H "Content-Type: application/json" \
++  -d '{"name":"Test Worker","email":"test.worker@heatshield.test","role":"worker","password":"TempPass1"}'
++# 201 { "message": "User created. Give the temporary password in person; it must be changed at first login.", "user": { ..., "mustChangePassword": true } }
++```
++
++#### Safety rules (FR-A2)
++
++| Method and path | Auth | Body | Success | Errors |
++|---|---|---|---|---|
++| GET `/rules` | admin, supervisor | – | 200 `{ caution, high, extreme, restrictedPeriods, mandatory }` | |
++| PUT `/rules` | admin | `caution`, `high`, `extreme` (whole numbers 20-70, strictly increasing) and optional `restrictedPeriods: [{startDate, endDate, dailyStart, dailyEnd}]` (max 10) | 200 `{ saved: true, rules, conflicts }`; supervisors are notified, and again if tasks conflict; written to the audit log | 400 thresholds not increasing, end date before start, or daily end not after daily start; 403 supervisor |
++| PUT `/rules?dryRun=true` | admin | same | 200 `{ saved: false, rules, conflicts }`, nothing is saved | 400 as above |
++
++`mandatory` is the national ban (15 June to 15 September, 12:00-15:00). It is always applied and cannot be
++changed or removed. `restrictedPeriods` holds only the company's extra periods. `conflicts` lists upcoming scheduled tasks
++that fall inside any restricted period, so the administrator sees them in the preview before saving.
++
++```bash
++curl -X PUT "http://localhost:5050/api/rules?dryRun=true" -b admin-cookies.txt -H "Content-Type: application/json" \
++  -d '{"caution":33,"high":41,"extreme":53,"restrictedPeriods":[{"startDate":"2026-12-06","endDate":"2026-12-06","dailyStart":"06:00","dailyEnd":"09:00"}]}'
++```
++
++```json
++{
++  "saved": false,
++  "rules": { "caution": 33, "high": 41, "extreme": 53, "restrictedPeriods": [{ "startDate": "2026-12-06", "endDate": "2026-12-06", "dailyStart": "06:00", "dailyEnd": "09:00" }], "mandatory": { "startDate": "2026-06-15", "endDate": "2026-09-15", "dailyStart": "12:00", "dailyEnd": "15:00" } },
++  "conflicts": [{ "id": "6b143c06a93e493069e35234", "name": "Road patching", "date": "2026-12-06", "start": "07:00", "end": "10:00", "site": "Worksite A" }]
++}
++```
++
++#### Notifications (FR-N1)
++
++| Method and path | Auth | Success | Errors |
++|---|---|---|---|
++| GET `/notifications` | any user | 200 `{ unread, notifications }`, newest 50 | |
++| PATCH `/notifications/:id/read` | any user | 200 the notification with `read: true` | 400 bad id, 404 not found or not yours |
++| POST `/notifications/read-all` | any user | 200 `{ updated }` | |
++
++Notifications are created by the server for: new and changed task assignments (`task`), new incidents and resolved
++incidents (`incident`), missed check-ins (`missed-check-in`) and rule changes (`rules`). Each has a `link` to the page
++that shows it. Other modules send them through `services/notify.js`.
+ 
+ ## Team workflow
+ 
+-Every file starts with a `// TODO: to be implemented by <name>` line until its owner finishes it. Pull, edit only your own files, and push.
+-Routes that are not built yet answer `501 Not implemented yet`. When the last one is done, delete `src/utils/notImplemented.js`.
++Every route is implemented. Each member owns the files below: pull, edit only your own files, and push.
+ 
+ | Owner | Files |
+ |---|---|
+ | Aziz | `server.js`, `src/app.js`, `src/config/*`, `src/middleware/*` except `upload.js`, `src/utils/*`, models `Company`, `User`, routes, validators and controllers for `auth`, `profile`, `my`, `attendance`, services `geo`, `workday`, `src/seed/seed.js`, `tests/geo.test.js`, `tests/time.test.js` |
+ | Abdulrahman | models `Worksite`, `WeatherReading`, `Task`, `Checklist`, routes, validators and controllers for `worksites`, `weather`, `tasks`, `checklists`, services `risk`, `weather`, `scheduling`, `tests/risk.test.js`, `tests/scheduling.test.js` |
+-| Abdulaziz | models `Incident`, `Notification`, `AuditLog`, routes, validators and controllers for `incidents`, `liveBoard`, `reports`, `users`, `rules`, `notifications`, services `notify`, `audit`, `middleware/upload.js` |
++| Abdulaziz | models `Incident`, `Notification`, `AuditLog`, routes, validators and controllers for `incidents`, `liveBoard`, `reports`, `users`, `rules`, `notifications`, services `notify`, `audit`, `period`, `middleware/upload.js`, `tests/liveBoard.test.js`, `tests/period.test.js`, `postman/fixtures/` |
+ 
+ The models written for teammates already hold the agreed fields, because the seed and the worker endpoints use them.
+ Add validation and indexes freely, but do not rename fields without telling the team.
+diff --git a/BackEnd/postman/HeatShield.postman_collection.json b/BackEnd/postman/HeatShield.postman_collection.json
+index c53c266..a940a9a 100644
+--- a/BackEnd/postman/HeatShield.postman_collection.json
++++ b/BackEnd/postman/HeatShield.postman_collection.json
+@@ -1600,8 +1600,738 @@
+     },
+     {
+       "name": "Abdulaziz – incidents, live board, reports, users, rules, notifications",
+-      "description": "TODO: to be implemented by Abdulaziz – add a success and every error case for each route",
+-      "item": []
++      "description": "Tests incidents, live board, reports, users, rules and notifications with the seeded accounts. Run from the BackEnd folder so the photo files in postman/fixtures are found.",
++      "item": [
++        {
++          "name": "Log out (204)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/auth/logout"
++          }
++        },
++        {
++          "name": "Notifications without a login (401)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/notifications"
++          }
++        },
++        {
++          "name": "Login as worker (200)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/auth/login",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"email\":\"worker@heatshield.test\",\"password\":\"HeatDemo1!\"}"
++            }
++          }
++        },
++        {
++          "name": "Worker day for site and task (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/my/day"
++          }
++        },
++        {
++          "name": "Report incident with missing fields (400)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents",
++            "body": {
++              "mode": "formdata",
++              "formdata": [
++                {
++                  "key": "worksite",
++                  "value": "not-an-id",
++                  "type": "text"
++                }
++              ]
++            }
++          }
++        },
++        {
++          "name": "Report incident with a text file as photo (400)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents",
++            "body": {
++              "mode": "formdata",
++              "formdata": [
++                {
++                  "key": "worksite",
++                  "value": "{{abSite}}",
++                  "type": "text"
++                },
++                {
++                  "key": "type",
++                  "value": "Other",
++                  "type": "text"
++                },
++                {
++                  "key": "description",
++                  "value": "Wrong file type",
++                  "type": "text"
++                },
++                {
++                  "key": "photo",
++                  "type": "file",
++                  "src": "postman/fixtures/not-an-image.txt"
++                }
++              ]
++            }
++          }
++        },
++        {
++          "name": "Report incident at an unknown worksite (404)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents",
++            "body": {
++              "mode": "formdata",
++              "formdata": [
++                {
++                  "key": "worksite",
++                  "value": "000000000000000000000000",
++                  "type": "text"
++                },
++                {
++                  "key": "type",
++                  "value": "Other",
++                  "type": "text"
++                },
++                {
++                  "key": "description",
++                  "value": "Unknown site",
++                  "type": "text"
++                }
++              ]
++            }
++          }
++        },
++        {
++          "name": "Report incident with photo (201)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents",
++            "body": {
++              "mode": "formdata",
++              "formdata": [
++                {
++                  "key": "worksite",
++                  "value": "{{abSite}}",
++                  "type": "text"
++                },
++                {
++                  "key": "task",
++                  "value": "{{abTask}}",
++                  "type": "text"
++                },
++                {
++                  "key": "type",
++                  "value": "Heat-related",
++                  "type": "text"
++                },
++                {
++                  "key": "description",
++                  "value": "Worker felt dizzy near the pump, moved to shade.",
++                  "type": "text"
++                },
++                {
++                  "key": "photo",
++                  "type": "file",
++                  "src": "postman/fixtures/incident-photo.png"
++                }
++              ]
++            }
++          }
++        },
++        {
++          "name": "Worker cannot list incidents (403)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/incidents"
++          }
++        },
++        {
++          "name": "Worker notifications (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/notifications"
++          }
++        },
++        {
++          "name": "Mark a notification that is not yours (404)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/notifications/000000000000000000000000/read"
++          }
++        },
++        {
++          "name": "Login as supervisor (200)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/auth/login",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"email\":\"supervisor@heatshield.test\",\"password\":\"HeatDemo1!\"}"
++            }
++          }
++        },
++        {
++          "name": "Supervisor notifications (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/notifications"
++          }
++        },
++        {
++          "name": "Mark notification read (200)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/notifications/{{abNotification}}/read"
++          }
++        },
++        {
++          "name": "Mark notification with a bad id (400)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/notifications/abc/read"
++          }
++        },
++        {
++          "name": "Mark all notifications read (200)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/notifications/read-all"
++          }
++        },
++        {
++          "name": "List open incidents (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/incidents?status=Open"
++          }
++        },
++        {
++          "name": "Incidents with end before start (400)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/incidents?from=2026-12-10&to=2026-12-01"
++          }
++        },
++        {
++          "name": "Incident details (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}"
++          }
++        },
++        {
++          "name": "Incident photo (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/photo"
++          }
++        },
++        {
++          "name": "Incident not found (404)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/incidents/000000000000000000000000"
++          }
++        },
++        {
++          "name": "Start review (200)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"status\":\"In review\"}"
++            }
++          }
++        },
++        {
++          "name": "Start review twice (409)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"status\":\"In review\"}"
++            }
++          }
++        },
++        {
++          "name": "Resolve without an action note (400)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"status\":\"Resolved\",\"note\":\"ok\"}"
++            }
++          }
++        },
++        {
++          "name": "Add empty note (400)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"text\":\" \"}"
++            }
++          }
++        },
++        {
++          "name": "Add action note (201)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"text\":\"Moved the worker to the shaded rest area.\"}"
++            }
++          }
++        },
++        {
++          "name": "Resolve incident (200)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"status\":\"Resolved\",\"note\":\"Worker rested 30 minutes and drank water before returning.\"}"
++            }
++          }
++        },
++        {
++          "name": "Resolve again (409)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/status",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"status\":\"Resolved\",\"note\":\"Second resolution attempt.\"}"
++            }
++          }
++        },
++        {
++          "name": "Add note to a resolved incident (409)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/incidents/{{abIncident}}/notes",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"text\":\"Too late\"}"
++            }
++          }
++        },
++        {
++          "name": "Live board for today (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/live-board"
++          }
++        },
++        {
++          "name": "Live board for the worker's site (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/live-board?site={{abSite}}"
++          }
++        },
++        {
++          "name": "Live board with a bad date (400)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/live-board?date=2026-13-40"
++          }
++        },
++        {
++          "name": "Live board for an unknown site (404)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/live-board?site=000000000000000000000000"
++          }
++        },
++        {
++          "name": "Report for this month (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/reports?from={{abMonthStart}}&to={{abToday}}"
++          }
++        },
++        {
++          "name": "Report without dates (400)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/reports"
++          }
++        },
++        {
++          "name": "Report for an unknown site (404)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/reports?from={{abMonthStart}}&to={{abToday}}&site=000000000000000000000000"
++          }
++        },
++        {
++          "name": "Supervisor reads rules (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/rules"
++          }
++        },
++        {
++          "name": "Supervisor cannot change rules (403)",
++          "request": {
++            "method": "PUT",
++            "url": "{{baseUrl}}/rules",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"caution\":32,\"high\":40,\"extreme\":52}"
++            }
++          }
++        },
++        {
++          "name": "Supervisor cannot list users (403)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/users"
++          }
++        },
++        {
++          "name": "Login as admin (200)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/auth/login",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"email\":\"admin@heatshield.test\",\"password\":\"HeatDemo1!\"}"
++            }
++          }
++        },
++        {
++          "name": "List users (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/users"
++          }
++        },
++        {
++          "name": "Search workers (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/users?role=worker&search=ali"
++          }
++        },
++        {
++          "name": "Create user with a weak password and bad role (400)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/users",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"name\":\"Test User\",\"email\":\"test.user@heatshield.test\",\"role\":\"boss\",\"password\":\"weak\"}"
++            }
++          }
++        },
++        {
++          "name": "Create user with a used email (409)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/users",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"name\":\"Copy\",\"email\":\"worker@heatshield.test\",\"role\":\"worker\",\"password\":\"TempPass1\"}"
++            }
++          }
++        },
++        {
++          "name": "Create user (201)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/users",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"name\":\"Postman Worker\",\"email\":\"postman.{{$timestamp}}@heatshield.test\",\"role\":\"worker\",\"password\":\"TempPass1\"}"
++            }
++          }
++        },
++        {
++          "name": "Make the user a safety officer (200)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/users/{{abUser}}",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"role\":\"supervisor\",\"title\":\"Safety Officer\"}"
++            }
++          }
++        },
++        {
++          "name": "Edit an unknown user (404)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/users/000000000000000000000000",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"name\":\"Nobody\"}"
++            }
++          }
++        },
++        {
++          "name": "Change your own role (409)",
++          "request": {
++            "method": "PATCH",
++            "url": "{{baseUrl}}/users/{{abAdmin}}",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"role\":\"worker\"}"
++            }
++          }
++        },
++        {
++          "name": "Deactivate yourself (409)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/users/{{abAdmin}}/deactivate"
++          }
++        },
++        {
++          "name": "Deactivate user (200)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/users/{{abUser}}/deactivate"
++          }
++        },
++        {
++          "name": "Deactivate again (409)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/users/{{abUser}}/deactivate"
++          }
++        },
++        {
++          "name": "Read rules (200)",
++          "request": {
++            "method": "GET",
++            "url": "{{baseUrl}}/rules"
++          }
++        },
++        {
++          "name": "Rules not increasing and period backwards (400)",
++          "request": {
++            "method": "PUT",
++            "url": "{{baseUrl}}/rules",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"caution\":40,\"high\":35,\"extreme\":52,\"restrictedPeriods\":[{\"startDate\":\"2026-12-10\",\"endDate\":\"2026-12-01\",\"dailyStart\":\"15:00\",\"dailyEnd\":\"12:00\"}]}"
++            }
++          }
++        },
++        {
++          "name": "Preview rules without saving (200)",
++          "request": {
++            "method": "PUT",
++            "url": "{{baseUrl}}/rules?dryRun=true",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"caution\":33,\"high\":41,\"extreme\":53,\"restrictedPeriods\":[{\"startDate\":\"{{abTomorrow}}\",\"endDate\":\"{{abTomorrow}}\",\"dailyStart\":\"06:00\",\"dailyEnd\":\"09:00\"}]}"
++            }
++          }
++        },
++        {
++          "name": "Save rules (200)",
++          "request": {
++            "method": "PUT",
++            "url": "{{baseUrl}}/rules",
++            "header": [
++              {
++                "key": "Content-Type",
++                "value": "application/json"
++              }
++            ],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"caution\":32,\"high\":40,\"extreme\":52,\"restrictedPeriods\":[]}"
++            }
++          }
++        },
++        {
++          "name": "Log out at the end (204)",
++          "request": {
++            "method": "POST",
++            "url": "{{baseUrl}}/auth/logout"
++          }
++        }
++      ],
++      "event": [
++        {
++          "listen": "test",
++          "script": {
++            "type": "text/javascript",
++            "exec": [
++              "const name = pm.info.requestName;",
++              "const status = Number(name.match(/\\((\\d+)\\)$/)[1]);",
++              "const body = () => pm.response.json();",
++              "pm.test(`status is ${status}`, () => pm.response.to.have.status(status));",
++              "if (pm.response.code !== status) return;",
++              "const set = (key, value) => pm.collectionVariables.set(key, value);",
++              "if (name.startsWith('Worker day')) {",
++              "  set('abSite', body().site.id);",
++              "  set('abTask', body().tasks[0] ? body().tasks[0].id : '');",
++              "  set('abToday', body().date);",
++              "  set('abMonthStart', body().date.slice(0, 8) + '01');",
++              "  const t = new Date(body().date + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 1);",
++              "  set('abTomorrow', t.toISOString().slice(0, 10));",
++              "}",
++              "if (name.startsWith('Report incident with photo')) {",
++              "  set('abIncident', body().incident.id);",
++              "  pm.test('weather snapshot and photo link added', () => { pm.expect(body().incident.ref).to.match(/^INC-\\d+$/); pm.expect(body().incident.photo.url).to.include('/photo'); });",
++              "}",
++              "if (name.startsWith('Supervisor notifications')) {",
++              "  pm.test('a new incident notification', () => pm.expect(body().notifications.some((n) => n.type === 'incident')).to.be.true);",
++              "  set('abNotification', body().notifications[0].id);",
++              "}",
++              "if (name.startsWith('Mark notification read')) pm.test('is read', () => pm.expect(body().read).to.be.true);",
++              "if (name.startsWith('Resolve incident')) pm.test('resolved with notes kept', () => { pm.expect(body().status).to.eql('Resolved'); pm.expect(body().notes.length).to.eql(3); });",
++              "if (name.startsWith('Live board for today')) pm.test('rows have a state', () => body().rows.forEach((r) => pm.expect(r.state).to.be.a('string')));",
++              "if (name.startsWith('Report for this month')) pm.test('summary has task and incident numbers', () => { pm.expect(body().tasks.scheduled).to.be.a('number'); pm.expect(body().incidents.byType).to.be.an('array'); });",
++              "if (name.startsWith('List users')) set('abAdmin', body().find((u) => u.email === 'admin@heatshield.test').id);",
++              "if (name.startsWith('Create user (201)')) {",
++              "  set('abUser', body().user.id);",
++              "  pm.test('must change the temporary password', () => pm.expect(body().user.mustChangePassword).to.be.true);",
++              "}",
++              "if (name.startsWith('Preview rules')) pm.test('nothing saved', () => pm.expect(body().saved).to.be.false);"
++            ]
++          }
++        }
++      ]
+     }
+   ]
+ }
+diff --git a/BackEnd/src/controllers/incidents.controller.js b/BackEnd/src/controllers/incidents.controller.js
+index 38dc708..ab88f8c 100644
+--- a/BackEnd/src/controllers/incidents.controller.js
++++ b/BackEnd/src/controllers/incidents.controller.js
+@@ -1,18 +1,136 @@
+-// TODO: to be implemented by Abdulaziz – FR-W5 Report incident and FR-SV6 Follow up incidents
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import path from "node:path";
++import Incident from "../models/Incident.js";
++import Task from "../models/Task.js";
++import Worksite from "../models/Worksite.js";
++import AppError from "../utils/AppError.js";
++import { UPLOAD_DIR } from "../middleware/upload.js";
++import { audit } from "../services/audit.js";
++import { notify, supervisorIds } from "../services/notify.js";
++import { dateRange, localStamp } from "../services/period.js";
++import { latestWeather } from "../services/workday.js";
+ 
+-// GET / – ?site=&status=&from=&to=
+-export const listIncidents = notImplemented;
++const POPULATE = [
++  { path: "worksite", select: "name project" },
++  { path: "task", select: "name date start end" },
++  { path: "reporter", select: "name role" },
++  { path: "notes.by", select: "name" },
++];
+ 
+-// POST / – any role; multipart with optional photo; add ref INC-xxx and weather snapshot; notify supervisors -> 201
+-export const createIncident = notImplemented;
++// Shape sent to the screens: local date and time, and a photo link instead of the file path
++function incidentView(incident, timeZone) {
++  const { photo, ...rest } = incident.toJSON();
++  return {
++    ...rest,
++    reported: localStamp(incident.createdAt, timeZone),
++    photo: photo?.path ? { url: `/api/incidents/${incident.id}/photo`, mimetype: photo.mimetype, size: photo.size } : null,
++  };
++}
+ 
+-// GET /:id – details with notes
+-export const getIncident = notImplemented;
++async function loadIncident(req) {
++  const incident = await Incident.findOne({ _id: req.params.id, company: req.user.company._id }).populate(POPULATE);
++  if (!incident) throw new AppError(404, "Incident not found");
++  return incident;
++}
+ 
+-// POST /:id/notes – add an action note
+-export const addNote = notImplemented;
++// Next reference for the company, e.g. INC-018 after INC-017
++async function nextRef(company) {
++  const [last] = await Incident.aggregate([
++    { $match: { company } },
++    { $project: { n: { $toInt: { $substrCP: ["$ref", 4, 10] } } } },
++    { $sort: { n: -1 } },
++    { $limit: 1 },
++  ]);
++  return `INC-${String((last?.n || 0) + 1).padStart(3, "0")}`;
++}
+ 
+-// PATCH /:id/status – Resolved needs a 10-1000 character action note; audit
+-export const updateStatus = notImplemented;
++// GET /api/incidents?site=&status=&from=&to= – FR-SV6, newest first
++export async function listIncidents(req, res) {
++  const company = req.user.company._id;
++  const { site, status, from, to } = req.query;
++  const created = dateRange(from, to, req.user.company.timezone);
++  const incidents = await Incident.find({
++    company,
++    ...(site && { worksite: site }),
++    ...(status && { status }),
++    ...(created && { createdAt: created }),
++  }).sort({ createdAt: -1 }).populate(POPULATE);
++  res.json(incidents.map((i) => incidentView(i, req.user.company.timezone)));
++}
++
++// POST /api/incidents – FR-W5: any user; adds the site's latest weather and notifies supervisors
++export async function createIncident(req, res) {
++  const company = req.user.company._id;
++  const { worksite: siteId, task: taskId, type, description } = req.body;
++
++  const site = await Worksite.findOne({ _id: siteId, company, status: "Active" });
++  if (!site) throw new AppError(404, "Worksite not found", [{ field: "worksite", message: "Select an active worksite" }]);
++  if (taskId && !(await Task.exists({ _id: taskId, company, worksite: site._id }))) {
++    throw new AppError(404, "Task not found at this worksite", [{ field: "task", message: "Select a task at this worksite" }]);
++  }
++
++  const weather = await latestWeather(site._id);
++  const photo = req.file && { path: path.basename(req.file.path), mimetype: req.file.mimetype, size: req.file.size };
++  const values = {
++    company, worksite: site._id, task: taskId || undefined, reporter: req.user._id, type, description, photo,
++    weather: weather ? { heatIndex: weather.heatIndex, level: weather.level, fetchedAt: weather.fetchedAt } : undefined,
++  };
++
++  // Two reports at the same moment can pick the same reference; the unique index rejects one, so try again
++  let incident;
++  for (let attempt = 0; !incident; attempt += 1) {
++    try {
++      incident = await Incident.create({ ...values, ref: await nextRef(company) });
++    } catch (err) {
++      if (err.code !== 11000 || attempt === 2) throw err;
++    }
++  }
++
++  await notify(company, await supervisorIds(company), "incident", `${incident.ref}: ${type} reported at ${site.name}`, "/incidents");
++  await incident.populate(POPULATE);
++  res.status(201).json({ message: `Incident ${incident.ref} reported. Your supervisor has been notified.`, incident: incidentView(incident, req.user.company.timezone) });
++}
++
++// GET /api/incidents/:id – FR-SV6 details with the notes history
++export async function getIncident(req, res) {
++  res.json(incidentView(await loadIncident(req), req.user.company.timezone));
++}
++
++// GET /api/incidents/:id/photo – the photo is only served to logged-in supervisors of the same company
++export async function getPhoto(req, res) {
++  const incident = await Incident.findOne({ _id: req.params.id, company: req.user.company._id }).select("photo");
++  if (!incident?.photo?.path) throw new AppError(404, "Photo not found");
++  res.type(incident.photo.mimetype).sendFile(path.join(UPLOAD_DIR, path.basename(incident.photo.path)), (err) => {
++    if (err && !res.headersSent) res.status(404).json({ error: { message: "Photo not found" } });
++  });
++}
++
++// POST /api/incidents/:id/notes – FR-SV6 action note; notes are never edited or removed
++export async function addNote(req, res) {
++  const incident = await loadIncident(req);
++  if (incident.status === "Resolved") throw new AppError(409, "This incident is already resolved");
++  incident.notes.push({ by: req.user._id, text: req.body.text });
++  await incident.save();
++  await incident.populate(POPULATE);
++  res.status(201).json(incidentView(incident, req.user.company.timezone));
++}
++
++// PATCH /api/incidents/:id/status – Open → In review → Resolved; Resolved needs the action taken
++export async function updateStatus(req, res) {
++  const { status, note } = req.body;
++  const incident = await loadIncident(req);
++  if (incident.status === "Resolved") throw new AppError(409, "This incident is already resolved");
++  if (incident.status === status) throw new AppError(409, `This incident is already ${status.toLowerCase()}`);
++
++  incident.status = status;
++  incident.notes.push({ by: req.user._id, text: note || `Status changed to ${status}`, status });
++  if (status === "Resolved") incident.resolvedAt = new Date();
++  await incident.save();
++
++  await audit(req.user, status === "Resolved" ? "incident.resolve" : "incident.review", { type: "Incident", id: incident._id }, { ref: incident.ref, note });
++  if (status === "Resolved") {
++    const link = incident.reporter.role === "worker" ? "/my-day" : "/incidents";
++    await notify(incident.company, [incident.reporter._id], "incident", `${incident.ref} was resolved: ${note}`.slice(0, 300), link);
++  }
++  await incident.populate(POPULATE);
++  res.json(incidentView(incident, req.user.company.timezone));
++}
+diff --git a/BackEnd/src/controllers/liveBoard.controller.js b/BackEnd/src/controllers/liveBoard.controller.js
+index bd26727..bc8bea5 100644
+--- a/BackEnd/src/controllers/liveBoard.controller.js
++++ b/BackEnd/src/controllers/liveBoard.controller.js
+@@ -1,6 +1,72 @@
+-// TODO: to be implemented by Abdulaziz – FR-SV5 Monitor worker check-ins
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Task from "../models/Task.js";
++import Worksite from "../models/Worksite.js";
++import AppError from "../utils/AppError.js";
++import { nowInZone, toMinutes } from "../utils/time.js";
++import { notifyOnce, supervisorIds } from "../services/notify.js";
+ 
+-// GET / – ?site=&date=; mark Missed 30 min after start and notify the supervisor once
+-export const getLiveBoard = notImplemented;
++export const MISSED_AFTER = 30; // minutes after the start without a check-in
++
++// State shown for one worker on one task. "Late" and "Missed" are worked out from the clock and never saved,
++// so a worker can still check in during the rest of the check-in window (FR-W2) and the row then changes.
++export function assignmentState(task, assignment, now) {
++  const a = assignment;
++  if (a.status !== "Scheduled") {
++    const open = a.breaks.find((b) => !b.end);
++    const event = {
++      "In progress": `Check-in ${a.checkIn?.time}`,
++      "On break": `Break ${open?.start}`,
++      Completed: `Completed ${a.completedAt}`,
++      Incomplete: `Incomplete: ${a.incompleteReason}`,
++      Missed: "No check-in",
++    }[a.status];
++    return { state: a.status, event };
++  }
++  if (task.date > now.date) return { state: "Not checked in", event: `Starts ${task.date} ${task.start}` };
++  if (task.date < now.date) return { state: "Missed", event: "No check-in" };
++  const late = toMinutes(now.time) - toMinutes(task.start);
++  if (late < 0) return { state: "Not checked in", event: `Starts ${task.start}` };
++  return { state: late < MISSED_AFTER ? "Late" : "Missed", event: `Start +${late} min` };
++}
++
++function row(task, assignment, now) {
++  const a = assignment;
++  const flags = [];
++  if (a.checkIn?.outsideRadius) flags.push("Outside radius");
++  if (a.checkIn?.time && a.checkIn.time > task.start) flags.push("Late check-in");
++  return {
++    id: `${task.id}-${a.worker._id}`,
++    worker: { id: a.worker.id, name: a.worker.name },
++    task: { id: task.id, name: task.name, start: task.start, end: task.end },
++    site: { id: task.worksite.id, name: task.worksite.name },
++    ...assignmentState(task, a, now),
++    checkIn: a.checkIn?.time ? { time: a.checkIn.time, distance: a.checkIn.distance, reason: a.checkIn.reason } : null,
++    breaks: a.breaks.map((b) => `${b.start} - ${b.end || "now"}`),
++    flags,
++  };
++}
++
++// GET /api/live-board?site=&date= – FR-SV5: every assignment of the day with its current state
++export async function getLiveBoard(req, res) {
++  const company = req.user.company._id;
++  const now = nowInZone(req.user.company.timezone);
++  const date = req.query.date || now.date;
++  const { site } = req.query;
++  if (site && !(await Worksite.exists({ _id: site, company }))) throw new AppError(404, "Worksite not found");
++
++  const tasks = await Task.find({ company, date, status: "Scheduled", ...(site && { worksite: site }) })
++    .populate("worksite", "name")
++    .populate("assignments.worker", "name")
++    .sort({ start: 1, name: 1 });
++  const rows = tasks.flatMap((task) => task.assignments.filter((a) => a.worker).map((a) => row(task, a, now)));
++
++  // Supervisors hear about each of today's missed check-ins once, however often the board is opened
++  const missed = date === now.date ? rows.filter((r) => r.state === "Missed") : [];
++  if (missed.length) {
++    const supervisors = await supervisorIds(company);
++    await Promise.all(missed.map((r) => notifyOnce(company, supervisors, `missed:${r.task.id}:${r.worker.id}`,
++      "missed-check-in", `${r.worker.name} missed the ${r.task.name} check-in at ${r.site.name}`, "/live-board")));
++  }
++
++  const counts = rows.reduce((acc, r) => ({ ...acc, [r.state]: (acc[r.state] || 0) + 1 }), {});
++  res.json({ date, time: now.time, rows, counts });
++}
+diff --git a/BackEnd/src/controllers/notifications.controller.js b/BackEnd/src/controllers/notifications.controller.js
+index 7a2005d..c53c825 100644
+--- a/BackEnd/src/controllers/notifications.controller.js
++++ b/BackEnd/src/controllers/notifications.controller.js
+@@ -1,12 +1,28 @@
+-// TODO: to be implemented by Abdulaziz – FR-N1 Notifications
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Notification from "../models/Notification.js";
++import AppError from "../utils/AppError.js";
+ 
+-// GET / – the user's own notifications, newest first, with unread count
+-export const listNotifications = notImplemented;
++// GET /api/notifications – FR-N1: the user's newest 50 notifications and the unread count
++export async function listNotifications(req, res) {
++  const [notifications, unread] = await Promise.all([
++    Notification.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50),
++    Notification.countDocuments({ user: req.user._id, read: false }),
++  ]);
++  res.json({ unread, notifications });
++}
+ 
+-// PATCH /:id/read – only the user's own notification
+-export const markRead = notImplemented;
++// PATCH /api/notifications/:id/read – another user's notification answers 404, as if it did not exist
++export async function markRead(req, res) {
++  const notification = await Notification.findOneAndUpdate(
++    { _id: req.params.id, user: req.user._id },
++    { read: true },
++    { returnDocument: "after" },
++  );
++  if (!notification) throw new AppError(404, "Notification not found");
++  res.json(notification);
++}
+ 
+-// POST /read-all – mark every notification of the user as read
+-export const markAllRead = notImplemented;
++// POST /api/notifications/read-all
++export async function markAllRead(req, res) {
++  const result = await Notification.updateMany({ user: req.user._id, read: false }, { read: true });
++  res.json({ updated: result.modifiedCount });
++}
+diff --git a/BackEnd/src/controllers/reports.controller.js b/BackEnd/src/controllers/reports.controller.js
+index 6e528e1..0a5c3d5 100644
+--- a/BackEnd/src/controllers/reports.controller.js
++++ b/BackEnd/src/controllers/reports.controller.js
+@@ -1,6 +1,124 @@
+-// TODO: to be implemented by Abdulaziz – FR-SV7 Compliance reports
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import mongoose from "mongoose";
++import Checklist from "../models/Checklist.js";
++import Incident from "../models/Incident.js";
++import Task from "../models/Task.js";
++import Worksite from "../models/Worksite.js";
++import AppError from "../utils/AppError.js";
++import { fromMinutes, nowInZone, toMinutes } from "../utils/time.js";
++import { dateRange } from "../services/period.js";
++import { MISSED_AFTER } from "./liveBoard.controller.js";
+ 
+-// GET / – ?from=&to=&site=; summary counts + incidents per week and by type (aggregation pipelines)
+-export const getReport = notImplemented;
++// A saved "Missed" status, or still "Scheduled" after the 30-minute mark (same rule as the live board)
++function missedCondition(now) {
++  const minutes = toMinutes(now.time);
++  const cutoff = minutes >= MISSED_AFTER ? fromMinutes(minutes - MISSED_AFTER) : ""; // "" never matches a start time
++  return {
++    $or: [
++      { $eq: ["$assignments.status", "Missed"] },
++      { $and: [
++        { $eq: ["$assignments.status", "Scheduled"] },
++        { $or: [{ $lt: ["$date", now.date] }, { $and: [{ $eq: ["$date", now.date] }, { $lte: ["$start", cutoff] }] }] },
++      ] },
++    ],
++  };
++}
++
++// Task numbers: assignments, completions, missed check-ins, High authorizations and checklist coverage
++async function taskSummary(match, now) {
++  const count = (condition) => ({ $sum: { $cond: [condition, 1, 0] } });
++  const [result] = await Task.aggregate([
++    { $match: match },
++    { $facet: {
++      assignments: [
++        { $unwind: "$assignments" },
++        { $group: {
++          _id: null,
++          scheduled: { $sum: 1 },
++          completed: count({ $eq: ["$assignments.status", "Completed"] }),
++          missed: count(missedCondition(now)),
++        } },
++      ],
++      highAuthorizations: [{ $match: { forecastLevel: "High" } }, { $count: "n" }],
++      // A site-day is a site with at least one task on a date up to today; it is covered when a checklist was submitted for it
++      checklists: [
++        { $match: { date: { $lte: now.date } } },
++        { $group: { _id: { worksite: "$worksite", date: "$date" } } },
++        { $lookup: {
++          from: Checklist.collection.name,
++          let: { worksite: "$_id.worksite", date: "$_id.date" },
++          pipeline: [{ $match: { $expr: { $and: [{ $eq: ["$worksite", "$$worksite"] }, { $eq: ["$date", "$$date"] }] } } }, { $limit: 1 }],
++          as: "checklist",
++        } },
++        { $group: { _id: null, total: { $sum: 1 }, done: count({ $gt: [{ $size: "$checklist" }, 0] }) } },
++      ],
++    } },
++  ]);
++  const a = result.assignments[0] || { scheduled: 0, completed: 0, missed: 0 };
++  const c = result.checklists[0] || { total: 0, done: 0 };
++  return {
++    scheduled: a.scheduled,
++    completed: a.completed,
++    missed: a.missed,
++    highAuthorizations: result.highAuthorizations[0]?.n || 0,
++    checklistDone: c.done,
++    checklistTotal: c.total,
++  };
++}
++
++// Incidents per ISO week (in the company time zone) and per type
++async function incidentSummary(match, timeZone) {
++  const [result] = await Incident.aggregate([
++    { $match: match },
++    { $facet: {
++      total: [{ $count: "n" }],
++      perWeek: [
++        { $group: {
++          _id: { year: { $isoWeekYear: { date: "$createdAt", timezone: timeZone } }, week: { $isoWeek: { date: "$createdAt", timezone: timeZone } } },
++          count: { $sum: 1 },
++        } },
++        { $sort: { "_id.year": 1, "_id.week": 1 } },
++        { $project: { _id: 0, year: "$_id.year", week: { $concat: ["W", { $toString: "$_id.week" }] }, count: 1 } },
++      ],
++      byType: [
++        { $group: { _id: "$type", count: { $sum: 1 } } },
++        { $sort: { count: -1, _id: 1 } },
++        { $project: { _id: 0, type: "$_id", count: 1 } },
++      ],
++      byStatus: [{ $group: { _id: "$status", count: { $sum: 1 } } }],
++    } },
++  ]);
++  return {
++    total: result.total[0]?.n || 0,
++    perWeek: result.perWeek,
++    byType: result.byType,
++    byStatus: Object.fromEntries(result.byStatus.map((s) => [s._id, s.count])),
++  };
++}
++
++// GET /api/reports?from=&to=&site= – FR-SV7 compliance summary built with aggregation pipelines
++export async function getReport(req, res) {
++  const company = req.user.company._id;
++  const timeZone = req.user.company.timezone;
++  const { from, to, site } = req.query;
++
++  let worksite = null;
++  if (site) {
++    worksite = await Worksite.findOne({ _id: site, company }).select("name");
++    if (!worksite) throw new AppError(404, "Worksite not found");
++  }
++  const siteFilter = worksite ? { worksite: new mongoose.Types.ObjectId(site) } : {};
++
++  const [tasks, incidents] = await Promise.all([
++    taskSummary({ company, status: "Scheduled", date: { $gte: from, $lte: to }, ...siteFilter }, nowInZone(timeZone)),
++    incidentSummary({ company, createdAt: dateRange(from, to, timeZone), ...siteFilter }, timeZone),
++  ]);
++
++  res.json({
++    from,
++    to,
++    site: worksite ? { id: worksite.id, name: worksite.name } : null,
++    tasks,
++    incidents,
++    empty: tasks.scheduled === 0 && incidents.total === 0,
++  });
++}
+diff --git a/BackEnd/src/controllers/rules.controller.js b/BackEnd/src/controllers/rules.controller.js
+index e04ec4f..049065d 100644
+--- a/BackEnd/src/controllers/rules.controller.js
++++ b/BackEnd/src/controllers/rules.controller.js
+@@ -1,9 +1,63 @@
+-// TODO: to be implemented by Abdulaziz – FR-A2 Configure safety rules
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Company, { mandatoryPeriod } from "../models/Company.js";
++import Task from "../models/Task.js";
++import { nowInZone } from "../utils/time.js";
++import { audit } from "../services/audit.js";
++import { notify, supervisorIds } from "../services/notify.js";
+ 
+-// GET / – company thresholds and restricted periods
+-export const getRules = notImplemented;
++const thresholds = (rules) => ({ caution: rules.caution, high: rules.high, extreme: rules.extreme });
++const plain = (p) => ({ startDate: p.startDate, endDate: p.endDate, dailyStart: p.dailyStart, dailyEnd: p.dailyEnd });
+ 
+-// PUT / – thresholds strictly increasing, end after start, mandatory period kept; return conflicting tasks, notify supervisors, audit
+-export const updateRules = notImplemented;
++// The national ban is fixed and read only; the company may only add periods of its own
++function rulesView(company) {
++  const year = nowInZone(company.timezone).date.slice(0, 4);
++  return {
++    ...thresholds(company.rules),
++    restrictedPeriods: company.rules.restrictedPeriods.filter((p) => !p.mandatory).map(plain),
++    mandatory: plain(mandatoryPeriod(year)),
++  };
++}
++
++// Upcoming scheduled tasks that would fall inside any restricted period
++async function conflictingTasks(company, periods) {
++  const now = nowInZone(company.timezone);
++  const tasks = await Task.find({
++    company: company._id, status: "Scheduled",
++    $or: [{ date: { $gt: now.date } }, { date: now.date, start: { $gte: now.time } }],
++  }).populate("worksite", "name").sort({ date: 1, start: 1 });
++  return tasks
++    .filter((t) => periods.some((p) => p.startDate <= t.date && t.date <= p.endDate && t.start < p.dailyEnd && t.end > p.dailyStart))
++    .map((t) => ({ id: t.id, name: t.name, date: t.date, start: t.start, end: t.end, site: t.worksite?.name }));
++}
++
++// GET /api/rules – FR-A2
++export async function getRules(req, res) {
++  res.json(rulesView(await Company.findById(req.user.company._id)));
++}
++
++// PUT /api/rules?dryRun=true – FR-A2: dryRun only previews the conflicts; saving notifies supervisors about them
++export async function updateRules(req, res) {
++  const company = await Company.findById(req.user.company._id);
++  const before = rulesView(company);
++  const periods = (req.body.restrictedPeriods ?? before.restrictedPeriods).map(plain);
++  const year = nowInZone(company.timezone).date.slice(0, 4);
++  const conflicts = await conflictingTasks(company, [...periods, mandatoryPeriod(year)]);
++
++  if (req.query.dryRun === "true") {
++    return res.json({ saved: false, rules: { ...thresholds(req.body), restrictedPeriods: periods, mandatory: before.mandatory }, conflicts });
++  }
++
++  company.rules.caution = req.body.caution;
++  company.rules.high = req.body.high;
++  company.rules.extreme = req.body.extreme;
++  company.rules.restrictedPeriods = [...company.rules.restrictedPeriods.filter((p) => p.mandatory), ...periods];
++  await company.save();
++
++  const after = rulesView(company);
++  await audit(req.user, "rules.update", { type: "Company", id: company._id }, { before, after, conflicts: conflicts.length });
++  const supervisors = await supervisorIds(company._id);
++  await notify(company._id, supervisors, "rules", `Safety rules updated: Caution ${after.caution} C, High ${after.high} C, Extreme ${after.extreme} C`, "/dashboard");
++  if (conflicts.length) {
++    await notify(company._id, supervisors, "rules", `${conflicts.length} scheduled task${conflicts.length > 1 ? "s" : ""} now fall inside a restricted period`, "/planner");
++  }
++  res.json({ saved: true, rules: after, conflicts });
++}
+diff --git a/BackEnd/src/controllers/users.controller.js b/BackEnd/src/controllers/users.controller.js
+index 706e3fd..2129db2 100644
+--- a/BackEnd/src/controllers/users.controller.js
++++ b/BackEnd/src/controllers/users.controller.js
+@@ -1,15 +1,75 @@
+-// TODO: to be implemented by Abdulaziz – FR-A1 Manage user accounts
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import User from "../models/User.js";
++import Worksite from "../models/Worksite.js";
++import AppError from "../utils/AppError.js";
++import { audit } from "../services/audit.js";
+ 
+-// GET / – ?search=&role=
+-export const listUsers = notImplemented;
++const emailTaken = () => new AppError(409, "This email is already used by another user", [{ field: "email", message: "This email is already used by another user" }]);
+ 
+-// POST / – temporary password sets mustChangePassword; email unique -> 201
+-export const createUser = notImplemented;
++async function loadUser(req) {
++  const user = await User.findOne({ _id: req.params.id, company: req.user.company._id });
++  if (!user) throw new AppError(404, "User not found");
++  return user;
++}
+ 
+-// PATCH /:id – change role or details
+-export const updateUser = notImplemented;
++// GET /api/users?search=&role= – FR-A1: users of the administrator's company
++export async function listUsers(req, res) {
++  const { search, role } = req.query;
++  const filter = { company: req.user.company._id, ...(role && { role }) };
++  if (search) {
++    const match = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
++    filter.$or = [{ name: match }, { email: match }];
++  }
++  res.json(await User.find(filter).sort({ status: 1, name: 1 }));
++}
+ 
+-// POST /:id/deactivate – admins cannot deactivate themselves
+-export const deactivateUser = notImplemented;
++// POST /api/users – FR-A1: the temporary password must be changed at first login
++export async function createUser(req, res) {
++  const { name, email, role, title, phone, password } = req.body;
++  if (await User.exists({ email })) throw emailTaken();
++  const user = await User.create({
++    company: req.user.company._id, name, email, role, title: title || undefined, phone: phone || undefined,
++    passwordHash: await User.hashPassword(password), mustChangePassword: true,
++  });
++  await audit(req.user, "user.create", { type: "User", id: user._id }, { email, role });
++  res.status(201).json({ message: "User created. Give the temporary password in person; it must be changed at first login.", user });
++}
++
++// PATCH /api/users/:id – name, email, role, title and phone; administrators cannot change their own role
++export async function updateUser(req, res) {
++  const user = await loadUser(req);
++  const { email, role } = req.body;
++  if (role && role !== user.role && user._id.equals(req.user._id)) {
++    throw new AppError(409, "You cannot change your own role", [{ field: "role", message: "You cannot change your own role" }]);
++  }
++  if (email && email !== user.email && (await User.exists({ email, _id: { $ne: user._id } }))) throw emailTaken();
++
++  const changes = {};
++  for (const field of ["name", "email", "role", "title", "phone"]) {
++    if (req.body[field] !== undefined) changes[field] = req.body[field];
++  }
++  for (const field of ["title", "phone"]) {
++    if (changes[field] === "" || changes[field] === null) {
++      delete changes[field];
++      user[field] = undefined;
++    }
++  }
++  user.set(changes);
++  await user.save();
++
++  // A worker who becomes a supervisor or admin no longer belongs on worksite crews
++  if (changes.role && changes.role !== "worker") await Worksite.updateMany({ company: user.company, workers: user._id }, { $pull: { workers: user._id } });
++  await audit(req.user, "user.update", { type: "User", id: user._id }, changes);
++  res.json({ message: "User updated", user });
++}
++
++// POST /api/users/:id/deactivate – past records stay; the user can no longer log in
++export async function deactivateUser(req, res) {
++  const user = await loadUser(req);
++  if (user._id.equals(req.user._id)) throw new AppError(409, "Administrators cannot deactivate their own account");
++  if (user.status === "Inactive") throw new AppError(409, "This user is already inactive");
++  user.status = "Inactive";
++  await user.save();
++  await Worksite.updateMany({ company: user.company, workers: user._id }, { $pull: { workers: user._id } });
++  await audit(req.user, "user.deactivate", { type: "User", id: user._id }, { email: user.email });
++  res.json({ message: "User deactivated", user });
++}
+diff --git a/BackEnd/src/middleware/upload.js b/BackEnd/src/middleware/upload.js
+index b0dcf12..78d11af 100644
+--- a/BackEnd/src/middleware/upload.js
++++ b/BackEnd/src/middleware/upload.js
+@@ -1,6 +1,28 @@
+-// TODO: to be implemented by Abdulaziz – FR-W5 photo upload with multer
+-// - store files in BackEnd/uploads with a random file name
+-// - accept only image/jpeg and image/png (reject others with AppError 400)
+-// - limits: { fileSize: 5 * 1024 * 1024 } (errorHandler already turns LIMIT_FILE_SIZE into a 400)
+-// - field name "photo": export const uploadPhoto = multer({ ... }).single("photo");
+-export const uploadPhoto = (req, res, next) => next();
++import crypto from "node:crypto";
++import fs from "node:fs/promises";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
++import multer from "multer";
++import AppError from "../utils/AppError.js";
++
++// FR-W5: one optional JPG or PNG photo, at most 5 MB, saved under BackEnd/uploads with a random name
++export const UPLOAD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
++const EXTENSIONS = { "image/jpeg": ".jpg", "image/png": ".png" };
++
++const storage = multer.diskStorage({
++  destination: UPLOAD_DIR,
++  filename: (req, file, cb) => cb(null, crypto.randomUUID() + EXTENSIONS[file.mimetype]),
++});
++
++const fileFilter = (req, file, cb) => {
++  if (EXTENSIONS[file.mimetype]) return cb(null, true);
++  cb(new AppError(400, "Validation failed", [{ field: "photo", message: "Photo must be JPG or PNG" }]));
++};
++
++export const uploadPhoto = multer({ storage, fileFilter, limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single("photo");
++
++// Error handler for the upload route: deletes the saved photo when the request fails later on
++export async function discardPhotoOnError(err, req, res, next) {
++  if (req.file) await fs.unlink(req.file.path).catch(() => {});
++  next(err);
++}
+diff --git a/BackEnd/src/models/AuditLog.js b/BackEnd/src/models/AuditLog.js
+index ab86d75..ca68a68 100644
+--- a/BackEnd/src/models/AuditLog.js
++++ b/BackEnd/src/models/AuditLog.js
+@@ -1,7 +1,7 @@
+-// TODO: to be implemented by Abdulaziz – NFR-11 audit log model (fields agreed in the plan; extend but do not rename)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ 
++// NFR-11: who did which key safety action and when; entries are only ever added
+ const auditLogSchema = new mongoose.Schema({
+   company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
+   user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+@@ -11,5 +11,6 @@ const auditLogSchema = new mongoose.Schema({
+ }, { timestamps: { createdAt: true, updatedAt: false }, toJSON: jsonOptions });
+ 
+ auditLogSchema.index({ company: 1, createdAt: -1 });
++auditLogSchema.index({ company: 1, action: 1, createdAt: -1 });
+ 
+ export default mongoose.model("AuditLog", auditLogSchema);
+diff --git a/BackEnd/src/models/Incident.js b/BackEnd/src/models/Incident.js
+index 932d4c8..238f89b 100644
+--- a/BackEnd/src/models/Incident.js
++++ b/BackEnd/src/models/Incident.js
+@@ -1,12 +1,13 @@
+-// TODO: to be implemented by Abdulaziz – FR-W5 / FR-SV6 incident model (fields agreed in the plan; extend but do not rename)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ 
+ export const INCIDENT_TYPES = ["Heat-related", "Injury", "Equipment failure", "Missing water or shade", "Other"];
++export const INCIDENT_STATUSES = ["Open", "In review", "Resolved"];
+ 
++// FR-W5 report and FR-SV6 follow-up; notes are append-only so the history is kept
+ const incidentSchema = new mongoose.Schema({
+   company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
+-  ref: { type: String, required: true }, // e.g. "INC-018"
++  ref: { type: String, required: true, match: /^INC-\d{3,}$/ }, // e.g. "INC-018"
+   worksite: { type: mongoose.Schema.Types.ObjectId, ref: "Worksite", required: true },
+   task: { type: mongoose.Schema.Types.ObjectId, ref: "Task" },
+   reporter: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+@@ -14,12 +15,19 @@ const incidentSchema = new mongoose.Schema({
+   description: { type: String, required: true, trim: true, maxlength: 1000 },
+   photo: { path: String, mimetype: String, size: Number },
+   weather: { heatIndex: Number, level: String, fetchedAt: Date },
+-  status: { type: String, enum: ["Open", "In review", "Resolved"], default: "Open" },
+-  notes: [{ _id: false, by: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, text: String, at: { type: Date, default: Date.now } }],
++  status: { type: String, enum: INCIDENT_STATUSES, default: "Open" },
++  notes: [{
++    _id: false,
++    by: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
++    text: { type: String, trim: true, maxlength: 1000 },
++    status: { type: String, enum: INCIDENT_STATUSES }, // status set together with this note, if any
++    at: { type: Date, default: Date.now },
++  }],
+   resolvedAt: Date,
+ }, { timestamps: true, toJSON: jsonOptions });
+ 
+ incidentSchema.index({ company: 1, status: 1, createdAt: -1 });
++incidentSchema.index({ company: 1, worksite: 1, createdAt: -1 });
+ incidentSchema.index({ company: 1, ref: 1 }, { unique: true });
+ 
+ export default mongoose.model("Incident", incidentSchema);
+diff --git a/BackEnd/src/models/Notification.js b/BackEnd/src/models/Notification.js
+index 24c5600..2430d78 100644
+--- a/BackEnd/src/models/Notification.js
++++ b/BackEnd/src/models/Notification.js
+@@ -1,9 +1,9 @@
+-// TODO: to be implemented by Abdulaziz – FR-N1 notification model (fields agreed in the plan; extend but do not rename)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ 
+ export const NOTIFICATION_TYPES = ["task", "risk", "missed-check-in", "incident", "rules"];
+ 
++// FR-N1 in-app notification for one user
+ const notificationSchema = new mongoose.Schema({
+   company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
+   user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+@@ -11,8 +11,10 @@ const notificationSchema = new mongoose.Schema({
+   message: { type: String, required: true, maxlength: 300 },
+   link: String, // front-end path such as "/incidents"
+   read: { type: Boolean, default: false },
++  key: { type: String, select: false }, // set by notifyOnce so the same event is never sent twice to a user
+ }, { timestamps: true, toJSON: jsonOptions });
+ 
+ notificationSchema.index({ user: 1, read: 1, createdAt: -1 });
++notificationSchema.index({ user: 1, key: 1 }, { unique: true, partialFilterExpression: { key: { $type: "string" } } });
+ 
+ export default mongoose.model("Notification", notificationSchema);
+diff --git a/BackEnd/src/routes/incidents.routes.js b/BackEnd/src/routes/incidents.routes.js
+index 498e9f6..d8949b9 100644
+--- a/BackEnd/src/routes/incidents.routes.js
++++ b/BackEnd/src/routes/incidents.routes.js
+@@ -1,17 +1,18 @@
+-// TODO: to be implemented by Abdulaziz – FR-W5 Report incident and FR-SV6 Follow up incidents
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+-import { uploadPhoto } from "../middleware/upload.js";
++import { discardPhotoOnError, uploadPhoto } from "../middleware/upload.js";
+ import { addNoteRules, createIncidentRules, idRules, listIncidentsRules, updateStatusRules } from "../validators/incidents.validators.js";
+-import { listIncidents, createIncident, getIncident, addNote, updateStatus } from "../controllers/incidents.controller.js";
++import { listIncidents, createIncident, getIncident, getPhoto, addNote, updateStatus } from "../controllers/incidents.controller.js";
+ 
++// FR-W5 report incident (any role) and FR-SV6 follow-up (supervisor, admin)
+ const router = Router();
+ 
+ router.use(requireAuth);
+ router.get("/", requireRole("supervisor", "admin"), listIncidentsRules, validate, listIncidents);
+-router.post("/", uploadPhoto, createIncidentRules, validate, createIncident);
++router.post("/", uploadPhoto, createIncidentRules, validate, createIncident, discardPhotoOnError);
+ router.get("/:id", requireRole("supervisor", "admin"), idRules, validate, getIncident);
++router.get("/:id/photo", requireRole("supervisor", "admin"), idRules, validate, getPhoto);
+ router.post("/:id/notes", requireRole("supervisor", "admin"), addNoteRules, validate, addNote);
+ router.patch("/:id/status", requireRole("supervisor", "admin"), updateStatusRules, validate, updateStatus);
+ 
+diff --git a/BackEnd/src/routes/liveBoard.routes.js b/BackEnd/src/routes/liveBoard.routes.js
+index cf3f403..193fa9c 100644
+--- a/BackEnd/src/routes/liveBoard.routes.js
++++ b/BackEnd/src/routes/liveBoard.routes.js
+@@ -1,10 +1,10 @@
+-// TODO: to be implemented by Abdulaziz – FR-SV5 Monitor worker check-ins
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+ import { liveBoardRules } from "../validators/liveBoard.validators.js";
+ import { getLiveBoard } from "../controllers/liveBoard.controller.js";
+ 
++// FR-SV5 monitor worker check-ins
+ const router = Router();
+ 
+ router.use(requireAuth);
+diff --git a/BackEnd/src/routes/notifications.routes.js b/BackEnd/src/routes/notifications.routes.js
+index 76a2a34..63c7010 100644
+--- a/BackEnd/src/routes/notifications.routes.js
++++ b/BackEnd/src/routes/notifications.routes.js
+@@ -1,10 +1,10 @@
+-// TODO: to be implemented by Abdulaziz – FR-N1 Notifications
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth } from "../middleware/auth.js";
+ import { idRules } from "../validators/notifications.validators.js";
+ import { listNotifications, markRead, markAllRead } from "../controllers/notifications.controller.js";
+ 
++// FR-N1: every user sees and updates only their own notifications
+ const router = Router();
+ 
+ router.use(requireAuth);
+diff --git a/BackEnd/src/routes/reports.routes.js b/BackEnd/src/routes/reports.routes.js
+index 3942623..216d0bf 100644
+--- a/BackEnd/src/routes/reports.routes.js
++++ b/BackEnd/src/routes/reports.routes.js
+@@ -1,10 +1,10 @@
+-// TODO: to be implemented by Abdulaziz – FR-SV7 Compliance reports
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+ import { reportRules } from "../validators/reports.validators.js";
+ import { getReport } from "../controllers/reports.controller.js";
+ 
++// FR-SV7 compliance reports
+ const router = Router();
+ 
+ router.use(requireAuth);
+diff --git a/BackEnd/src/routes/rules.routes.js b/BackEnd/src/routes/rules.routes.js
+index 65bf092..dc308c5 100644
+--- a/BackEnd/src/routes/rules.routes.js
++++ b/BackEnd/src/routes/rules.routes.js
+@@ -1,10 +1,10 @@
+-// TODO: to be implemented by Abdulaziz – FR-A2 Configure safety rules
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+ import { updateRulesRules } from "../validators/rules.validators.js";
+ import { getRules, updateRules } from "../controllers/rules.controller.js";
+ 
++// FR-A2 configure safety rules; supervisors may read them
+ const router = Router();
+ 
+ router.use(requireAuth);
+diff --git a/BackEnd/src/routes/users.routes.js b/BackEnd/src/routes/users.routes.js
+index f89679f..6128f69 100644
+--- a/BackEnd/src/routes/users.routes.js
++++ b/BackEnd/src/routes/users.routes.js
+@@ -1,16 +1,16 @@
+-// TODO: to be implemented by Abdulaziz – FR-A1 Manage user accounts
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+-import { createUserRules, idRules, updateUserRules } from "../validators/users.validators.js";
++import { createUserRules, idRules, listUsersRules, updateUserRules } from "../validators/users.validators.js";
+ import { listUsers, createUser, updateUser, deactivateUser } from "../controllers/users.controller.js";
+ 
++// FR-A1 manage user accounts (administrators only)
+ const router = Router();
+ 
+-router.use(requireAuth);
+-router.get("/", requireRole("admin"), listUsers);
+-router.post("/", requireRole("admin"), createUserRules, validate, createUser);
+-router.patch("/:id", requireRole("admin"), updateUserRules, validate, updateUser);
+-router.post("/:id/deactivate", requireRole("admin"), idRules, validate, deactivateUser);
++router.use(requireAuth, requireRole("admin"));
++router.get("/", listUsersRules, validate, listUsers);
++router.post("/", createUserRules, validate, createUser);
++router.patch("/:id", updateUserRules, validate, updateUser);
++router.post("/:id/deactivate", idRules, validate, deactivateUser);
+ 
+ export default router;
+diff --git a/BackEnd/src/services/audit.js b/BackEnd/src/services/audit.js
+index 5c7fa43..4f953f4 100644
+--- a/BackEnd/src/services/audit.js
++++ b/BackEnd/src/services/audit.js
+@@ -1,7 +1,6 @@
+-// TODO: to be implemented by Abdulaziz – NFR-11 (this minimal version already works so others can call it; keep the signature)
+ import AuditLog from "../models/AuditLog.js";
+ 
+-// Records a key safety action with the user and time
++// NFR-11: records a key safety action with the user and time
+ export async function audit(user, action, target, details) {
+   await AuditLog.create({ company: user.company._id || user.company, user: user._id, action, target, details });
+ }
+diff --git a/BackEnd/src/services/notify.js b/BackEnd/src/services/notify.js
+index 7efea17..3c89bfd 100644
+--- a/BackEnd/src/services/notify.js
++++ b/BackEnd/src/services/notify.js
+@@ -1,8 +1,24 @@
+-// TODO: to be implemented by Abdulaziz – FR-N1 (this minimal version already works so others can call it; keep the signature)
+ import Notification from "../models/Notification.js";
++import User from "../models/User.js";
+ 
+-// Creates one in-app notification per recipient
++// FR-N1: creates one in-app notification per recipient (duplicate ids are sent once)
+ export async function notify(company, userIds, type, message, link) {
+-  if (!userIds.length) return;
+-  await Notification.insertMany(userIds.map((user) => ({ company, user, type, message, link })));
++  const users = [...new Set(userIds.map(String))];
++  if (!users.length) return;
++  await Notification.insertMany(users.map((user) => ({ company, user, type, message, link })));
++}
++
++// Active supervisors of a company, the people who follow incidents, check-ins and rule changes
++export async function supervisorIds(company) {
++  return (await User.find({ company, role: "supervisor", status: "Active" }).select("_id")).map((u) => u._id);
++}
++
++// Like notify, but a user gets at most one notification for the same key (e.g. one missed check-in)
++export async function notifyOnce(company, userIds, key, type, message, link) {
++  const users = [...new Set(userIds.map(String))];
++  await Promise.all(users.map((user) => Notification.updateOne(
++    { user, key },
++    { $setOnInsert: { company, user, key, type, message, link, read: false } },
++    { upsert: true },
++  ).catch((err) => { if (err.code !== 11000) throw err; }))); // two requests at once: the other one already sent it
+ }
+diff --git a/BackEnd/src/utils/notImplemented.js b/BackEnd/src/utils/notImplemented.js
+deleted file mode 100644
+index 5d1aae8..0000000
+--- a/BackEnd/src/utils/notImplemented.js
++++ /dev/null
+@@ -1,4 +0,0 @@
+-// Placeholder handler for endpoints a teammate has not built yet; delete when every route is done
+-export default function notImplemented(req, res) {
+-  res.status(501).json({ error: { message: `Not implemented yet: ${req.method} ${req.originalUrl}` } });
+-}
+diff --git a/BackEnd/src/validators/incidents.validators.js b/BackEnd/src/validators/incidents.validators.js
+index 9455ddb..3032e4d 100644
+--- a/BackEnd/src/validators/incidents.validators.js
++++ b/BackEnd/src/validators/incidents.validators.js
+@@ -1,9 +1,35 @@
+-// TODO: to be implemented by Abdulaziz – FR-W5 Report incident and FR-SV6 Follow up incidents
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+-import { param } from "express-validator";
++import { body, param, query } from "express-validator";
++import { INCIDENT_TYPES } from "../models/Incident.js";
++import { calendarDate } from "./tasks.validators.js";
+ 
+-export const addNoteRules = [];
+-export const createIncidentRules = [];
+ export const idRules = [param("id").isMongoId().withMessage("Invalid id")];
+-export const listIncidentsRules = [];
+-export const updateStatusRules = [];
++
++const noteText = (field, min) =>
++  body(field, `Enter the action taken (${min}-1000 characters)`).isString().bail().trim().isLength({ min, max: 1000 });
++
++// FR-W5: multipart fields arrive as text; an empty task means "no task"
++export const createIncidentRules = [
++  body("worksite").isString().bail().isMongoId().withMessage("Select a valid worksite"),
++  body("task").optional({ values: "falsy" }).isString().bail().isMongoId().withMessage("Select a valid task"),
++  body("type").isIn(INCIDENT_TYPES).withMessage("Select an incident type"),
++  body("description", "Description is required (max 1000 characters)").isString().bail().trim().isLength({ min: 1, max: 1000 }),
++];
++
++// FR-SV6 filters
++export const listIncidentsRules = [
++  query("site").optional().isString().bail().isMongoId().withMessage("Invalid site"),
++  query("status").optional().isIn(["Open", "In review", "Resolved"]).withMessage("Status must be Open, In review or Resolved"),
++  calendarDate(query("from", "Enter a valid start date (YYYY-MM-DD)").optional()),
++  calendarDate(query("to", "Enter a valid end date (YYYY-MM-DD)").optional()).bail()
++    .custom((to, { req }) => !req.query.from || req.query.from <= to).withMessage("End date must be on or after the start date"),
++];
++
++export const addNoteRules = [...idRules, noteText("text", 1)];
++
++// Resolving needs a 10-1000 character action note; In review may carry an optional note
++export const updateStatusRules = [
++  ...idRules,
++  body("status").isIn(["In review", "Resolved"]).withMessage("Status must be In review or Resolved"),
++  body("note").if(body("status").equals("Resolved")).custom((v) => v !== undefined).withMessage("Enter the action taken (10-1000 characters)"),
++  noteText("note", 10).optional(),
++];
+diff --git a/BackEnd/src/validators/liveBoard.validators.js b/BackEnd/src/validators/liveBoard.validators.js
+index 6ddf96f..5ba8b3c 100644
+--- a/BackEnd/src/validators/liveBoard.validators.js
++++ b/BackEnd/src/validators/liveBoard.validators.js
+@@ -1,4 +1,8 @@
+-// TODO: to be implemented by Abdulaziz – FR-SV5 Monitor worker check-ins
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
++import { query } from "express-validator";
++import { calendarDate } from "./tasks.validators.js";
+ 
+-export const liveBoardRules = [];
++// FR-SV5: both filters are optional; date defaults to today in the company time zone
++export const liveBoardRules = [
++  query("site").optional().isString().bail().isMongoId().withMessage("Invalid site"),
++  calendarDate(query("date", "Enter a valid date (YYYY-MM-DD)").optional()),
++];
+diff --git a/BackEnd/src/validators/notifications.validators.js b/BackEnd/src/validators/notifications.validators.js
+index fd7090f..adbfff1 100644
+--- a/BackEnd/src/validators/notifications.validators.js
++++ b/BackEnd/src/validators/notifications.validators.js
+@@ -1,5 +1,4 @@
+-// TODO: to be implemented by Abdulaziz – FR-N1 Notifications
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+ import { param } from "express-validator";
+ 
++// FR-N1
+ export const idRules = [param("id").isMongoId().withMessage("Invalid id")];
+diff --git a/BackEnd/src/validators/reports.validators.js b/BackEnd/src/validators/reports.validators.js
+index 09d9d36..98485e3 100644
+--- a/BackEnd/src/validators/reports.validators.js
++++ b/BackEnd/src/validators/reports.validators.js
+@@ -1,4 +1,10 @@
+-// TODO: to be implemented by Abdulaziz – FR-SV7 Compliance reports
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
++import { query } from "express-validator";
++import { calendarDate } from "./tasks.validators.js";
+ 
+-export const reportRules = [];
++// FR-SV7: a date range is required so a report always covers a known period
++export const reportRules = [
++  calendarDate(query("from", "Enter a valid start date (YYYY-MM-DD)")),
++  calendarDate(query("to", "Enter a valid end date (YYYY-MM-DD)")).bail()
++    .custom((to, { req }) => req.query.from <= to).withMessage("End date must be on or after the start date"),
++  query("site").optional().isString().bail().isMongoId().withMessage("Invalid site"),
++];
+diff --git a/BackEnd/src/validators/rules.validators.js b/BackEnd/src/validators/rules.validators.js
+index c88a493..36c753c 100644
+--- a/BackEnd/src/validators/rules.validators.js
++++ b/BackEnd/src/validators/rules.validators.js
+@@ -1,4 +1,23 @@
+-// TODO: to be implemented by Abdulaziz – FR-A2 Configure safety rules
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
++import { body, query } from "express-validator";
++import { TIME_REGEX } from "../utils/time.js";
++import { calendarDate } from "./tasks.validators.js";
+ 
+-export const updateRulesRules = [];
++const threshold = (field, label) =>
++  body(field, `${label} must be a whole number between 20 and 70`).isInt({ min: 20, max: 70 }).toInt();
++
++// FR-A2: thresholds strictly increase; each company period ends on or after it starts
++export const updateRulesRules = [
++  query("dryRun").optional().isIn(["true", "false"]).withMessage("dryRun must be true or false"),
++  threshold("caution", "Caution"),
++  threshold("high", "High").bail().custom((high, { req }) => Number(req.body.caution) < high).withMessage("High must be greater than Caution"),
++  threshold("extreme", "Extreme").bail().custom((extreme, { req }) => Number(req.body.high) < extreme).withMessage("Extreme must be greater than High"),
++  body("restrictedPeriods", "Restricted periods must be a list of at most 10").optional().isArray({ max: 10 }),
++  calendarDate(body("restrictedPeriods.*.startDate", "Enter a valid start date (YYYY-MM-DD)")),
++  calendarDate(body("restrictedPeriods.*.endDate", "Enter a valid end date (YYYY-MM-DD)")).bail()
++    .custom((end, { req, path }) => req.body.restrictedPeriods[Number(path.match(/\[(\d+)\]/)[1])].startDate <= end)
++    .withMessage("End date must be on or after the start date"),
++  body("restrictedPeriods.*.dailyStart", "Enter a valid daily start (HH:mm)").isString().bail().matches(TIME_REGEX),
++  body("restrictedPeriods.*.dailyEnd", "Enter a valid daily end (HH:mm)").isString().bail().matches(TIME_REGEX).bail()
++    .custom((end, { req, path }) => req.body.restrictedPeriods[Number(path.match(/\[(\d+)\]/)[1])].dailyStart < end)
++    .withMessage("Daily end must be after daily start"),
++];
+diff --git a/BackEnd/src/validators/users.validators.js b/BackEnd/src/validators/users.validators.js
+index 7716189..260192c 100644
+--- a/BackEnd/src/validators/users.validators.js
++++ b/BackEnd/src/validators/users.validators.js
+@@ -1,7 +1,36 @@
+-// TODO: to be implemented by Abdulaziz – FR-A1 Manage user accounts
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+-import { param } from "express-validator";
++import { body, param, query } from "express-validator";
++import { ROLES } from "../models/User.js";
++import { emailField, phoneField, strongPassword } from "./auth.validators.js";
+ 
+-export const createUserRules = [];
+ export const idRules = [param("id").isMongoId().withMessage("Invalid id")];
+-export const updateUserRules = [];
++
++const nameField = () => body("name", "Full name is required (max 100 characters)").isString().bail().trim().isLength({ min: 1, max: 100 });
++const roleField = () => body("role").isIn(ROLES).withMessage("Role must be worker, supervisor or admin");
++// Title such as "Safety Officer"; an empty string removes it
++const titleField = () => body("title", "Title must be text of at most 50 characters").optional({ values: "null" }).isString().bail().trim().isLength({ max: 50 });
++
++export const listUsersRules = [
++  query("search", "Search must be text of at most 100 characters").optional().isString().bail().isLength({ max: 100 }),
++  query("role").optional().isIn(ROLES).withMessage("Role must be worker, supervisor or admin"),
++];
++
++// FR-A1: the password is temporary and must be changed at first login
++export const createUserRules = [
++  nameField(),
++  emailField(),
++  roleField(),
++  titleField(),
++  phoneField().optional({ values: "falsy" }),
++  strongPassword("password"),
++];
++
++export const updateUserRules = [
++  ...idRules,
++  body("password").not().exists().withMessage("Passwords cannot be changed here"),
++  body("status").not().exists().withMessage("Use the deactivate action to change the status"),
++  nameField().optional(),
++  emailField().optional(),
++  roleField().optional(),
++  titleField(),
++  phoneField().optional({ values: "falsy" }),
++];
+diff --git a/FrontEnd/src/components/Layout.jsx b/FrontEnd/src/components/Layout.jsx
+index 0db82df..542a383 100644
+--- a/FrontEnd/src/components/Layout.jsx
++++ b/FrontEnd/src/components/Layout.jsx
+@@ -1,6 +1,8 @@
+-import { Link, NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
++import { useEffect, useState } from "react";
++import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+ import { useAuth } from "../AuthContext";
+-import { homeByRole, notifications, roleLabels } from "../data/mock";
++import { api } from "../api";
++import { homeByRole, roleLabels } from "../data/mock";
+ 
+ const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Riyadh" });
+ 
+@@ -17,14 +19,23 @@ const navByRole = {
+ export default function Layout() {
+   const { user, logout, loading } = useAuth();
+   const navigate = useNavigate();
++  const { pathname } = useLocation();
++  const [unread, setUnread] = useState(0);
++
++  // FR-N1 unread count: reloaded on every page change and when the Notifications page marks items read
++  useEffect(() => {
++    if (!user || user.mustChangePassword) return;
++    const load = () => api("/notifications").then((data) => setUnread(data.unread)).catch(() => {});
++    load();
++    window.addEventListener("notifications-changed", load);
++    return () => window.removeEventListener("notifications-changed", load);
++  }, [user, pathname]);
+ 
+   if (loading) return null;
+   if (!user) return <Navigate to="/login" replace />;
+   if (user.mustChangePassword) return <Navigate to="/first-login" replace />;
+ 
+   const role = user.title || roleLabels[user.role];
+-  // TODO: Abdulaziz – read the unread count from GET /api/notifications instead of mock data
+-  const unread = notifications.filter((n) => !n.read).length;
+ 
+   return (
+     <div className="app">
+diff --git a/FrontEnd/src/pages/Notifications.jsx b/FrontEnd/src/pages/Notifications.jsx
+index e833e3a..a810c00 100644
+--- a/FrontEnd/src/pages/Notifications.jsx
++++ b/FrontEnd/src/pages/Notifications.jsx
+@@ -1,7 +1,7 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useAuth } from "../AuthContext";
+-import { notifications } from "../data/mock";
++import { api } from "../api";
+ import PageTitle from "../components/PageTitle";
+ import Banner from "../components/Banner";
+ 
+@@ -12,31 +12,66 @@ const allowed = {
+   admin: ["/users", "/safety-rules"],
+ };
+ 
++const destinations = {
++  "/my-day": "My Day", "/dashboard": "Risk dashboard", "/planner": "Shift planner", "/live-board": "Live Board",
++  "/incidents": "Incidents", "/checklist": "Checklist", "/safety-rules": "Safety rules", "/users": "Users",
++};
++
++// Tell the header to reload its unread count
++const changed = () => window.dispatchEvent(new Event("notifications-changed"));
++
+ // FR-N1 in-app notifications
+ export default function Notifications() {
+   const { user } = useAuth();
+   const navigate = useNavigate();
+-  const [list, setList] = useState(() => notifications.map((n) => ({ ...n })));
++  const [list, setList] = useState([]);
++  const [unread, setUnread] = useState(0);
++  const [loaded, setLoaded] = useState(false);
+   const [denied, setDenied] = useState(false);
++  const [error, setError] = useState("");
++
++  const timeZone = user.company?.timezone || "Asia/Riyadh";
++  const when = (at) => new Date(at).toLocaleString("en-GB", { timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+ 
+-  const unread = list.filter((n) => !n.read).length;
++  useEffect(() => {
++    api("/notifications")
++      .then((data) => { setList(data.notifications); setUnread(data.unread); })
++      .catch((err) => setError(err.message))
++      .finally(() => setLoaded(true));
++  }, []);
+ 
+-  // Also update the shared demo data so the header Alerts count matches
+-  const markRead = (ids) => {
+-    notifications.forEach((n) => { if (ids.includes(n.id)) n.read = true; });
+-    setList(list.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n)));
+-    navigate("/notifications", { replace: true }); // re-renders the header count
++  const open = async (n) => {
++    setError("");
++    try {
++      if (!n.read) {
++        await api(`/notifications/${n.id}/read`, { method: "PATCH" });
++        setList(list.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
++        setUnread(unread - 1);
++        changed();
++      }
++      if (n.link && allowed[user.role].includes(n.link)) navigate(n.link);
++      else if (n.link) setDenied(true);
++    } catch (err) {
++      setError(err.message);
++    }
+   };
+ 
+-  const open = (n) => {
+-    markRead([n.id]);
+-    if (allowed[user.role].includes(n.to)) navigate(n.to);
+-    else setDenied(true);
++  const markAll = async () => {
++    setError("");
++    try {
++      await api("/notifications/read-all", { method: "POST" });
++      setList(list.map((n) => ({ ...n, read: true })));
++      setUnread(0);
++      changed();
++    } catch (err) {
++      setError(err.message);
++    }
+   };
+ 
+   return (
+     <div>
+       <PageTitle title="Notifications" />
++      {error && <Banner type="danger">{error}</Banner>}
+       {denied && <Banner type="warning">You no longer have access to this item. It may have been removed or your role has changed.</Banner>}
+       <div className="card">
+         <h2>In-app notifications / {unread} unread</h2>
+@@ -48,18 +83,17 @@ export default function Notifications() {
+             <tbody>
+               {list.map((n) => (
+                 <tr key={n.id} className="clickable" onClick={() => open(n)} style={{ fontWeight: n.read ? 400 : 700 }}>
+-                  <td>{n.time}</td>
++                  <td>{when(n.createdAt)}</td>
+                   <td>{!n.read && <span className="dot" aria-label="Unread" />}{n.message}</td>
+-                  <td>{n.destination}</td>
++                  <td>{destinations[n.link] || "–"}</td>
+                 </tr>
+               ))}
+-              {list.length === 0 && <tr><td colSpan="3">No notifications.</td></tr>}
++              {loaded && list.length === 0 && <tr><td colSpan="3">No notifications.</td></tr>}
+             </tbody>
+           </table>
+         </div>
+         <div className="actions" style={{ marginBottom: 0 }}>
+-          <button className="btn" onClick={() => markRead(list.map((n) => n.id))} disabled={unread === 0}>Mark all read</button>
+-          <button className="btn" onClick={() => setDenied(true)}>Removed access</button>
++          <button className="btn" onClick={markAll} disabled={unread === 0}>Mark all read</button>
+         </div>
+       </div>
+     </div>
+diff --git a/FrontEnd/src/pages/admin/SafetyRules.jsx b/FrontEnd/src/pages/admin/SafetyRules.jsx
+index 0431e60..78b9eb7 100644
+--- a/FrontEnd/src/pages/admin/SafetyRules.jsx
++++ b/FrontEnd/src/pages/admin/SafetyRules.jsx
+@@ -1,29 +1,51 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { Link } from "react-router-dom";
+-import { company, rules, tasks } from "../../data/mock";
++import { api, fieldErrors } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Modal from "../../components/Modal";
+ import Field from "../../components/Field";
+ 
+-// Read the current thresholds each time the page opens
+-const initial = () => ({
++const emptyPeriod = { startDate: "", endDate: "", dailyStart: "", dailyEnd: "" };
++const PERIOD_FIELDS = Object.keys(emptyPeriod);
++
++// Form values from the saved rules; the company may have one extra restricted period
++const toForm = (rules) => ({
+   caution: String(rules.caution), high: String(rules.high), extreme: String(rules.extreme),
+-  startDate: "2026-07-10", endDate: "2026-07-20", dailyStart: "11:30", dailyEnd: "15:30",
++  ...(rules.restrictedPeriods[0] || emptyPeriod),
+ });
+ 
+-// Future scheduled tasks that overlap the company restricted period
+-const findConflicts = (f) =>
+-  tasks.filter(
+-    (t) => t.status === "Scheduled" && t.date >= company.demoDateIso && t.date >= f.startDate && t.date <= f.endDate && t.start < f.dailyEnd && t.end > f.dailyStart
+-  );
++const toBody = (form) => ({
++  caution: Number(form.caution), high: Number(form.high), extreme: Number(form.extreme),
++  restrictedPeriods: PERIOD_FIELDS.some((k) => form[k]) ? [Object.fromEntries(PERIOD_FIELDS.map((k) => [k, form[k]]))] : [],
++});
++
++// Server errors for restrictedPeriods[0].startDate become startDate
++const toFieldErrors = (err) =>
++  Object.fromEntries(Object.entries(fieldErrors(err)).map(([k, v]) => [k.replace(/^restrictedPeriods\[0\]\./, ""), v]));
++
++const pretty = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
++
++function ConflictList({ tasks }) {
++  return tasks.map((t, i) => (
++    <span key={t.id}>{i > 0 && ", "}<Link to="/planner">{t.name} at {t.site} ({t.date} {t.start}-{t.end})</Link></span>
++  ));
++}
+ 
+ // FR-A2 configure heat-risk thresholds and company restricted periods
+ export default function SafetyRules() {
+-  const [form, setForm] = useState(initial);
++  const [rules, setRules] = useState(null);
++  const [form, setForm] = useState(null);
+   const [errors, setErrors] = useState({});
+   const [preview, setPreview] = useState(null);
+   const [saved, setSaved] = useState(null);
++  const [busy, setBusy] = useState(false);
++
++  useEffect(() => {
++    api("/rules")
++      .then((data) => { setRules(data); setForm(toForm(data)); })
++      .catch((err) => setErrors({ form: err.message }));
++  }, []);
+ 
+   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+ 
+@@ -33,40 +55,70 @@ export default function SafetyRules() {
+     ["caution", "high", "extreme"].forEach((k) => { if (form[k] === "" || isNaN(Number(form[k]))) err[k] = "Enter a number"; });
+     if (!err.caution && !err.high && !(c < h)) err.high = "High must be greater than Caution";
+     if (!err.high && !err.extreme && !(h < x)) err.extreme = "Extreme must be greater than High";
+-    if (!form.startDate) err.startDate = "Start date is required";
+-    if (!form.endDate || form.endDate <= form.startDate) err.endDate = "End date must be after start date";
+-    if (!form.dailyStart) err.dailyStart = "Daily start is required";
+-    if (!form.dailyEnd || form.dailyEnd <= form.dailyStart) err.dailyEnd = "Daily end must be after daily start";
++    // The company period is optional, but if one field is filled all four are needed
++    if (PERIOD_FIELDS.some((k) => form[k])) {
++      if (!form.startDate) err.startDate = "Start date is required";
++      if (!form.endDate || form.endDate < form.startDate) err.endDate = "End date must be on or after start date";
++      if (!form.dailyStart) err.dailyStart = "Daily start is required";
++      if (!form.dailyEnd || form.dailyEnd <= form.dailyStart) err.dailyEnd = "Daily end must be after daily start";
++    }
+     setErrors(err);
+     return Object.keys(err).length === 0;
+   };
+ 
+-  const openPreview = (e) => {
++  // The server lists the scheduled tasks that the new rules would conflict with, without saving
++  const openPreview = async (e) => {
+     e.preventDefault();
+     setSaved(null);
+-    if (validate()) setPreview(findConflicts(form));
++    if (!validate()) return;
++    setBusy(true);
++    try {
++      setPreview(await api("/rules?dryRun=true", { method: "PUT", body: toBody(form) }));
++    } catch (err) {
++      setErrors({ form: err.message, ...toFieldErrors(err) });
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+-  // Apply the thresholds so the rest of the app uses the new risk levels
+-  const confirmSave = () => {
+-    Object.assign(rules, { caution: Number(form.caution), high: Number(form.high), extreme: Number(form.extreme) });
+-    setSaved(preview);
+-    setPreview(null);
++  const confirmSave = async () => {
++    setBusy(true);
++    try {
++      const result = await api("/rules", { method: "PUT", body: toBody(form) });
++      setRules(result.rules);
++      setForm(toForm(result.rules));
++      setSaved(result.conflicts);
++      setPreview(null);
++    } catch (err) {
++      setErrors({ form: err.message, ...toFieldErrors(err) });
++      setPreview(null);
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
++  if (!form) {
++    return (
++      <div>
++        <PageTitle title="Safety Rules" />
++        {errors.form && <Banner type="danger">{errors.form}</Banner>}
++      </div>
++    );
++  }
++
++  const m = rules.mandatory;
++
+   return (
+     <div>
+       <PageTitle title="Safety Rules" />
+-      <Banner type="info">Mandatory 2026 baseline: {rules.restricted.startDate}-{rules.restricted.endDate}, {rules.restricted.from}-{rules.restricted.to} daily. Read only.</Banner>
++      <Banner type="info">Mandatory {m.startDate.slice(0, 4)} baseline: {pretty(m.startDate)}-{pretty(m.endDate)}, {m.dailyStart}-{m.dailyEnd} daily. Read only.</Banner>
++      {errors.form && <Banner type="danger">{errors.form}</Banner>}
+       {saved && (
+         <Banner type={saved.length ? "warning" : "success"}>
+           {saved.length ? (
+-            <>
+-              Rules updated, {saved.length} scheduled task{saved.length > 1 ? "s" : ""} now conflict:{" "}
+-              {saved.map((t, i) => <span key={t.id}>{i > 0 && ", "}<Link to="/planner">{t.id} {t.name}</Link></span>)}. Supervisors have been notified.
+-            </>
++            <>Rules updated, {saved.length} scheduled task{saved.length > 1 ? "s" : ""} now conflict: <ConflictList tasks={saved} />. Supervisors have been notified.</>
+           ) : (
+-            "Rules updated, no scheduled tasks conflict."
++            "Rules updated, no scheduled tasks conflict. Supervisors have been notified."
+           )}
+         </Banner>
+       )}
+@@ -99,27 +151,29 @@ export default function SafetyRules() {
+           </Field>
+         </div>
+ 
+-        <p>Additional company rules may tighten restrictions; mandatory baseline cannot be weakened.</p>
++        <p>Additional company rules may tighten restrictions; mandatory baseline cannot be weakened. Leave the four period fields empty for no company period.</p>
+         <p className="hint">Low &lt; Caution; Caution &lt;= HI &lt; High; High &lt;= HI &lt; Extreme; Extreme &gt;= threshold.</p>
+ 
+         <div className="actions">
+-          <button className="btn btn-primary" type="submit">Preview and save</button>
++          <button className="btn btn-primary" type="submit" disabled={busy}>Preview and save</button>
+         </div>
+       </form>
+ 
+       {preview && (
+         <Modal title="Preview rule changes" onClose={() => setPreview(null)}>
+           <p>Thresholds: Caution {form.caution} C / High {form.high} C / Extreme {form.extreme} C</p>
+-          <p>Company restriction: {form.startDate} to {form.endDate}, {form.dailyStart}-{form.dailyEnd} daily</p>
+-          {preview.length ? (
++          <p>
++            Company restriction: {form.startDate ? `${form.startDate} to ${form.endDate}, ${form.dailyStart}-${form.dailyEnd} daily` : "none"}
++          </p>
++          {preview.conflicts.length ? (
+             <Banner type="warning">
+-              {preview.length} scheduled task{preview.length > 1 ? "s" : ""} will conflict: {preview.map((t) => `${t.id} (${t.date} ${t.start}-${t.end})`).join(", ")}
++              {preview.conflicts.length} scheduled task{preview.conflicts.length > 1 ? "s" : ""} will conflict: <ConflictList tasks={preview.conflicts} />
+             </Banner>
+           ) : (
+             <Banner type="info">No scheduled tasks conflict with these rules.</Banner>
+           )}
+           <div className="actions">
+-            <button className="btn btn-primary" onClick={confirmSave}>Save rules</button>
++            <button className="btn btn-primary" onClick={confirmSave} disabled={busy}>Save rules</button>
+             <button className="btn" onClick={() => setPreview(null)}>Cancel</button>
+           </div>
+         </Modal>
+diff --git a/FrontEnd/src/pages/admin/Users.jsx b/FrontEnd/src/pages/admin/Users.jsx
+index 4f54f36..8442680 100644
+--- a/FrontEnd/src/pages/admin/Users.jsx
++++ b/FrontEnd/src/pages/admin/Users.jsx
+@@ -1,6 +1,7 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useAuth } from "../../AuthContext";
+-import { roleLabels, users } from "../../data/mock";
++import { api, fieldErrors } from "../../api";
++import { roleLabels } from "../../data/mock";
+ import { isEmail, isStrongPassword, PASSWORD_HINT } from "../../validate";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+@@ -11,32 +12,42 @@ import Field from "../../components/Field";
+ // Role choices; Safety Officer is a supervisor with a title
+ const roleOptions = ["Administrator", "Supervisor", "Safety Officer", "Worker"];
+ const roleLabel = (u) => u.title || roleLabels[u.role];
+-const toRole = (label) => (label === "Safety Officer" ? { role: "supervisor", title: label } : { role: label === "Administrator" ? "admin" : label.toLowerCase(), title: undefined });
++// An empty title tells the server to remove "Safety Officer" when the role changes
++const toRole = (label) => (label === "Safety Officer" ? { role: "supervisor", title: label } : { role: label === "Administrator" ? "admin" : label.toLowerCase(), title: "" });
+ const emptyForm = { id: null, name: "", email: "", role: "", password: "" };
+ 
+ // FR-A1 manage user accounts
+ export default function Users() {
+   const { user: me } = useAuth();
+-  const [list, setList] = useState(users);
++  const [list, setList] = useState([]);
+   const [search, setSearch] = useState("");
+   const [roleFilter, setRoleFilter] = useState("All");
+-  const [selectedId, setSelectedId] = useState(2);
++  const [selectedId, setSelectedId] = useState(null);
+   const [modal, setModal] = useState(null); // form | deactivate
+   const [form, setForm] = useState(emptyForm);
+   const [errors, setErrors] = useState({});
+   const [message, setMessage] = useState("");
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  useEffect(() => {
++    api("/users").then(setList).catch((err) => setError(err.message));
++  }, []);
+ 
+   const shown = list.filter(
+     (u) => (u.name + u.email).toLowerCase().includes(search.toLowerCase()) && (roleFilter === "All" || roleLabel(u) === roleFilter)
+   );
+   const sel = list.find((u) => u.id === selectedId);
+-  const isMe = sel && (sel.id === me.id || sel.email === me.email);
++  const isMe = sel && sel.id === me.id;
+ 
+   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+   const openAdd = () => { setForm(emptyForm); setErrors({}); setModal("form"); };
+   const openEdit = () => { setForm({ id: sel.id, name: sel.name, email: sel.email, role: roleLabel(sel), password: "" }); setErrors({}); setModal("form"); };
+ 
+-  const save = (e) => {
++  // Puts the saved user from the server into the table
++  const keep = (saved) => setList((old) => (old.some((u) => u.id === saved.id) ? old.map((u) => (u.id === saved.id ? saved : u)) : [...old, saved]));
++
++  const save = async (e) => {
+     e.preventDefault();
+     const err = {};
+     const email = form.email.trim().toLowerCase();
+@@ -48,27 +59,42 @@ export default function Users() {
+     setErrors(err);
+     if (Object.keys(err).length) return;
+     const data = { name: form.name.trim(), email, ...toRole(form.role) };
+-    if (form.id) {
+-      setList(list.map((u) => (u.id === form.id ? { ...u, ...data } : u)));
+-      setMessage("User updated");
+-    } else {
+-      const id = Date.now();
+-      setList([...list, { ...data, id, phone: "", status: "Active" }]);
+-      setSelectedId(id);
+-      setMessage("User created. Give the temporary password in person; it must be changed at first login.");
++    setBusy(true);
++    try {
++      const result = form.id
++        ? await api(`/users/${form.id}`, { method: "PATCH", body: data })
++        : await api("/users", { method: "POST", body: { ...data, title: data.title || undefined, password: form.password } });
++      keep(result.user);
++      setSelectedId(result.user.id);
++      setMessage(result.message);
++      setModal(null);
++    } catch (err) {
++      const fields = fieldErrors(err);
++      setErrors(Object.keys(fields).length ? fields : { form: err.message });
++    } finally {
++      setBusy(false);
+     }
+-    setModal(null);
+   };
+ 
+-  const deactivate = () => {
+-    setList(list.map((u) => (u.id === sel.id ? { ...u, status: "Inactive" } : u)));
+-    setMessage("User deactivated");
+-    setModal(null);
++  const deactivate = async () => {
++    setBusy(true);
++    try {
++      const result = await api(`/users/${sel.id}/deactivate`, { method: "POST" });
++      keep(result.user);
++      setMessage(result.message);
++      setError("");
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setBusy(false);
++      setModal(null);
++    }
+   };
+ 
+   return (
+     <div>
+       <PageTitle title="User Management" />
++      {error && <Banner type="danger">{error}</Banner>}
+       {message && <Banner type="success">{message}</Banner>}
+       <div className="row" style={{ alignItems: "flex-end" }}>
+         <div className="actions" style={{ margin: "0 0 18px", flex: "0 0 auto", minWidth: 0 }}>
+@@ -117,6 +143,7 @@ export default function Users() {
+       {modal === "form" && (
+         <Modal title={form.id ? "Edit user" : "Add user"} onClose={() => setModal(null)}>
+           <form onSubmit={save} noValidate>
++            {errors.form && <Banner type="danger">{errors.form}</Banner>}
+             <Field label="Full name *" error={errors.name}>
+               <input name="name" value={form.name} onChange={set} />
+             </Field>
+@@ -135,7 +162,7 @@ export default function Users() {
+               </Field>
+             )}
+             <div className="actions">
+-              <button className="btn btn-primary" type="submit">{form.id ? "Save" : "Create"}</button>
++              <button className="btn btn-primary" type="submit" disabled={busy}>{form.id ? "Save" : "Create"}</button>
+               <button className="btn" type="button" onClick={() => setModal(null)}>Cancel</button>
+             </div>
+           </form>
+@@ -150,7 +177,7 @@ export default function Users() {
+             <p>{sel.name} will no longer be able to log in. Their past records are kept.</p>
+           )}
+           <div className="actions">
+-            {!isMe && <button className="btn btn-danger" onClick={deactivate}>Confirm deactivate</button>}
++            {!isMe && <button className="btn btn-danger" onClick={deactivate} disabled={busy}>Confirm deactivate</button>}
+             <button className="btn" onClick={() => setModal(null)}>Cancel</button>
+           </div>
+         </Modal>
+diff --git a/FrontEnd/src/pages/supervisor/Incidents.jsx b/FrontEnd/src/pages/supervisor/Incidents.jsx
+index cf0aa20..10bc7b9 100644
+--- a/FrontEnd/src/pages/supervisor/Incidents.jsx
++++ b/FrontEnd/src/pages/supervisor/Incidents.jsx
+@@ -1,112 +1,176 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+-import { incidents, worksites } from "../../data/mock";
++import { useAuth } from "../../AuthContext";
++import { api, fieldErrors } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Badge from "../../components/Badge";
+ import Field from "../../components/Field";
+ 
+-const siteName = (id) => worksites.find((s) => s.id === id)?.name || id;
+-const dates = [...new Set(incidents.map((i) => i.date))];
+-const allFilters = { site: "All", status: "All", date: "All" };
++const allFilters = { site: "", status: "", from: "", to: "" };
++
++// Query string with only the filters that are set
++const toQuery = (filters) => {
++  const params = new URLSearchParams(Object.entries(filters).filter(([, v]) => v));
++  return params.size ? `?${params}` : "";
++};
+ 
+ // FR-SV6 follow up incidents with filters and a required action note
+ export default function Incidents() {
+   const navigate = useNavigate();
+-  const [list, setList] = useState(incidents);
++  const { user } = useAuth();
++  const [sites, setSites] = useState([]);
++  const [list, setList] = useState([]);
++  const [loaded, setLoaded] = useState(false);
+   const [draft, setDraft] = useState(allFilters);
+   const [filters, setFilters] = useState(allFilters);
+-  const [selectedId, setSelectedId] = useState(incidents[0].id);
++  const [selectedId, setSelectedId] = useState(null);
+   const [note, setNote] = useState("");
+-  const [error, setError] = useState("");
++  const [errors, setErrors] = useState({});
+   const [message, setMessage] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  const timeZone = user.company?.timezone || "Asia/Riyadh";
++  const when = (at) => new Date(at).toLocaleString("en-GB", { timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
++
++  useEffect(() => {
++    api("/worksites").then(setSites).catch(() => {});
++  }, []);
++
++  useEffect(() => {
++    api(`/incidents${toQuery(filters)}`)
++      .then((data) => {
++        setList(data);
++        setSelectedId((id) => (data.some((i) => i.id === id) ? id : data[0]?.id || null));
++        setErrors({});
++      })
++      .catch((err) => setErrors({ filters: err.message, ...fieldErrors(err) }))
++      .finally(() => setLoaded(true));
++  }, [filters]);
+ 
+-  const shown = list.filter(
+-    (i) => (filters.site === "All" || i.siteId === filters.site) && (filters.status === "All" || i.status === filters.status) && (filters.date === "All" || i.date === filters.date)
+-  );
+   const inc = list.find((i) => i.id === selectedId);
+ 
+   const setD = (e) => setDraft({ ...draft, [e.target.name]: e.target.value });
+-  const update = (changes) => setList(list.map((i) => (i.id === inc.id ? { ...i, ...changes } : i)));
+-  const select = (id) => { setSelectedId(id); setNote(""); setError(""); setMessage(""); };
++  const select = (id) => { setSelectedId(id); setNote(""); setErrors({}); setMessage(""); };
++
++  const apply = () => {
++    if (draft.from && draft.to && draft.to < draft.from) return setErrors({ to: "End date must be on or after the start date" });
++    setFilters(draft);
++  };
+ 
+-  const startReview = () => { update({ status: "In review" }); setMessage(`${inc.id} is now in review`); };
++  // Sends one change and puts the updated incident back in the list
++  const send = async (path, method, body, done) => {
++    setBusy(true);
++    setErrors({});
++    try {
++      const updated = await api(path, { method, body });
++      setList(list.map((i) => (i.id === updated.id ? updated : i)));
++      setNote("");
++      setMessage(done);
++    } catch (err) {
++      setErrors({ action: err.message, ...fieldErrors(err, { text: "note" }) });
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const startReview = () => send(`/incidents/${inc.id}/status`, "PATCH", { status: "In review" }, `${inc.ref} is now in review`);
++
++  const addNote = () => {
++    if (!note.trim()) return setErrors({ note: "Write a note first" });
++    send(`/incidents/${inc.id}/notes`, "POST", { text: note.trim() }, "Note added");
++  };
+ 
+   // Resolving needs a 10-1000 character action note
+   const resolve = () => {
+     const text = note.trim();
+-    if (text.length < 10 || text.length > 1000) return setError("Enter the action taken (10-1000 characters) before resolving.");
+-    update({ status: "Resolved", note: text });
+-    setError("");
+-    setNote("");
+-    setMessage(`${inc.id} resolved`);
++    if (text.length < 10 || text.length > 1000) return setErrors({ note: "Enter the action taken (10-1000 characters) before resolving." });
++    send(`/incidents/${inc.id}/status`, "PATCH", { status: "Resolved", note: text }, `${inc.ref} resolved`);
+   };
+ 
+   return (
+     <div>
+       <PageTitle title="Incidents and follow-up" />
++      {errors.filters && !errors.to && !errors.from && <Banner type="danger">{errors.filters}</Banner>}
+       <div className="row" style={{ alignItems: "flex-end" }}>
+         <Field label="Site">
+           <select name="site" value={draft.site} onChange={setD}>
+-            <option value="All">All sites</option>
+-            {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
++            <option value="">All sites</option>
++            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+           </select>
+         </Field>
+         <Field label="Status">
+           <select name="status" value={draft.status} onChange={setD}>
+-            {["All", "Open", "In review", "Resolved"].map((s) => <option key={s}>{s}</option>)}
++            <option value="">All</option>
++            {["Open", "In review", "Resolved"].map((s) => <option key={s}>{s}</option>)}
+           </select>
+         </Field>
+-        <Field label="Date">
+-          <select name="date" value={draft.date} onChange={setD}>
+-            <option value="All">All dates</option>
+-            {dates.map((d) => <option key={d}>{d}</option>)}
+-          </select>
++        <Field label="From" error={errors.from}>
++          <input type="date" name="from" value={draft.from} onChange={setD} />
++        </Field>
++        <Field label="To" error={errors.to}>
++          <input type="date" name="to" value={draft.to} onChange={setD} />
+         </Field>
+       </div>
+       <div className="actions" style={{ marginTop: 0 }}>
+-        <button className="btn btn-primary" onClick={() => setFilters(draft)}>Apply Filters</button>
++        <button className="btn btn-primary" onClick={apply}>Apply Filters</button>
+         <button className="btn" onClick={() => navigate("/report-incident")}>Report Incident</button>
+       </div>
+ 
+       <div className="table-wrap">
+         <table className="table">
+           <thead>
+-            <tr><th>Reference</th><th>Type</th><th>Site</th><th>Reporter</th><th>Status</th></tr>
++            <tr><th>Reference</th><th>Type</th><th>Site</th><th>Reporter</th><th>Reported</th><th>Status</th></tr>
+           </thead>
+           <tbody>
+-            {shown.map((i) => (
++            {list.map((i) => (
+               <tr key={i.id} className={`clickable ${i.id === selectedId ? "selected" : ""}`} onClick={() => select(i.id)}>
+-                <td>{i.id}</td>
++                <td>{i.ref}</td>
+                 <td>{i.type}</td>
+-                <td>{siteName(i.siteId)}</td>
+-                <td>{i.reporter}</td>
++                <td>{i.worksite?.name}</td>
++                <td>{i.reporter?.name}</td>
++                <td>{when(i.createdAt)}</td>
+                 <td><Badge kind={i.status} /></td>
+               </tr>
+             ))}
+-            {shown.length === 0 && <tr><td colSpan="5">No incidents match these filters.</td></tr>}
++            {loaded && list.length === 0 && <tr><td colSpan="6">No incidents match these filters.</td></tr>}
+           </tbody>
+         </table>
+       </div>
+ 
+       {inc && (
+         <div className="card">
+-          <h2>{inc.id} / {siteName(inc.siteId)} / {inc.date} {inc.time}</h2>
++          <h2>{inc.ref} / {inc.worksite?.name} / {when(inc.createdAt)}</h2>
+           {message && <Banner type="success">{message}</Banner>}
+-          <p>{inc.description} Photo: optional, none attached.</p>
+-          <p>Type: {inc.type} / Task: {inc.taskId || "None"} / Reported by {inc.reporter}</p>
+-          <p>Weather snapshot: HI {inc.heatIndex} C <Badge kind={inc.level} /> / Status: <Badge kind={inc.status} /></p>
++          {errors.action && !errors.note && <Banner type="danger">{errors.action}</Banner>}
++          <p>{inc.description}</p>
++          <p>Type: {inc.type} / Task: {inc.task ? `${inc.task.name} (${inc.task.start}-${inc.task.end})` : "None"} / Reported by {inc.reporter?.name}</p>
++          <p>
++            Weather snapshot: {inc.weather?.level ? <>HI {inc.weather.heatIndex} C <Badge kind={inc.weather.level} /></> : "not available"}
++            {" / "}Status: <Badge kind={inc.status} />
++          </p>
++          {inc.photo
++            ? <p><a href={inc.photo.url} target="_blank" rel="noreferrer"><img src={inc.photo.url} alt={`Photo for ${inc.ref}`} style={{ maxWidth: 240, maxHeight: 180, borderRadius: 4 }} /></a></p>
++            : <p className="hint">No photo attached.</p>}
++
++          <h3>History</h3>
++          {inc.notes.length ? (
++            <ul>
++              {inc.notes.map((n, k) => (
++                <li key={k}>{when(n.at)} / {n.by?.name || "Unknown"}: {n.text}</li>
++              ))}
++            </ul>
++          ) : <p className="hint">No notes yet.</p>}
+ 
+-          {inc.status === "Resolved" ? (
+-            <p><strong>Action taken:</strong> {inc.note}</p>
+-          ) : (
++          {inc.status !== "Resolved" && (
+             <>
+-              <Field label="Action taken *" error={error} hint="Resolution requires a 10-1000 character action note; history is retained.">
++              <Field label="Action taken *" error={errors.note} hint="Resolution requires a 10-1000 character action note; history is retained.">
+                 <textarea value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
+               </Field>
+               <div className="actions">
+-                {inc.status === "Open" && <button className="btn" onClick={startReview}>Start Review</button>}
+-                <button className="btn btn-primary" onClick={resolve}>Resolve</button>
++                {inc.status === "Open" && <button className="btn" onClick={startReview} disabled={busy}>Start Review</button>}
++                <button className="btn" onClick={addNote} disabled={busy}>Add Note</button>
++                <button className="btn btn-primary" onClick={resolve} disabled={busy}>Resolve</button>
+               </div>
+             </>
+           )}
+diff --git a/FrontEnd/src/pages/supervisor/LiveBoard.jsx b/FrontEnd/src/pages/supervisor/LiveBoard.jsx
+index e3558dc..14c80f5 100644
+--- a/FrontEnd/src/pages/supervisor/LiveBoard.jsx
++++ b/FrontEnd/src/pages/supervisor/LiveBoard.jsx
+@@ -1,44 +1,68 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+-import { liveBoard, worksites } from "../../data/mock";
+-import { nowTime } from "../../validate";
++import { api } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Badge from "../../components/Badge";
+ import Modal from "../../components/Modal";
+ import Field from "../../components/Field";
+ 
++const REFRESH_MS = 60 * 1000;
++
+ // FR-SV5 monitor worker check-ins for today
+ export default function LiveBoard() {
+   const navigate = useNavigate();
+-  const [rows, setRows] = useState(liveBoard);
+-  const [siteId, setSiteId] = useState("B");
+-  const [updated, setUpdated] = useState("10:02");
++  const [sites, setSites] = useState([]);
++  const [siteId, setSiteId] = useState("");
++  const [board, setBoard] = useState(null);
+   const [selected, setSelected] = useState(null);
+   const [message, setMessage] = useState("");
++  const [error, setError] = useState("");
++
++  useEffect(() => {
++    api("/worksites")
++      .then((list) => { setSites(list); setSiteId(list[0]?.id || ""); })
++      .catch((err) => setError(err.message));
++  }, []);
+ 
+-  const shown = rows.filter((r) => r.siteId === siteId);
++  // The server works out Late (start passed) and Missed (30 min after start) and notifies supervisors once
++  useEffect(() => {
++    if (!siteId) return;
++    const fetchBoard = () => api(`/live-board?site=${siteId}`).then((data) => { setBoard(data); setError(""); }).catch((err) => setError(err.message));
++    fetchBoard();
++    const timer = setInterval(fetchBoard, REFRESH_MS);
++    return () => clearInterval(timer);
++  }, [siteId]);
+ 
+-  // Late workers 30+ minutes after start become Missed and the supervisor is notified
+-  const refresh = () => {
+-    const late = rows.filter((r) => r.state === "Late");
+-    setRows(rows.map((r) => (r.state === "Late" ? { ...r, state: "Missed" } : r)));
+-    setUpdated(nowTime());
+-    setMessage(late.length ? `${late.map((r) => r.worker).join(", ")} marked Missed (not checked in 30 min after start). Supervisor notified.` : "Board refreshed, no changes.");
++  const refresh = async () => {
++    try {
++      const data = await api(`/live-board?site=${siteId}`);
++      const missed = data.counts.Missed || 0;
++      setBoard(data);
++      setError("");
++      setMessage(missed ? `${missed} assignment${missed > 1 ? "s" : ""} marked Missed (not checked in 30 min after start). Supervisors have been notified.` : "Board refreshed, no missed check-ins.");
++    } catch (err) {
++      setError(err.message);
++    }
+   };
+ 
++  const rows = board?.rows || [];
++
+   return (
+     <div>
+       <PageTitle title="Live Board" />
++      {error && <Banner type="danger">{error}</Banner>}
+       {message && <Banner type={message.includes("Missed") ? "warning" : "success"}>{message}</Banner>}
+ 
+       <div className="row" style={{ alignItems: "center" }}>
+         <Field label="Worksite">
+-          <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
+-            {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
++          <select value={siteId} onChange={(e) => { setSiteId(e.target.value); setMessage(""); }}>
++            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+           </select>
+         </Field>
+-        <p className="big" style={{ fontWeight: 400, fontSize: "1.2rem" }}>Today / Updated {updated} / {shown.length} assignments</p>
++        <p className="big" style={{ fontWeight: 400, fontSize: "1.2rem" }}>
++          Today / Updated {board?.time || "--:--"} / {rows.length} assignments
++        </p>
+       </div>
+ 
+       <div className="table-wrap">
+@@ -47,19 +71,19 @@ export default function LiveBoard() {
+             <tr><th>Worker</th><th>Task</th><th>State</th><th>Event</th></tr>
+           </thead>
+           <tbody>
+-            {shown.map((r) => (
++            {rows.map((r) => (
+               <tr key={r.id} className="clickable" onClick={() => setSelected(r)}>
+-                <td>{r.worker}</td>
+-                <td>{r.task}</td>
++                <td>{r.worker.name}</td>
++                <td>{r.task.name} ({r.task.start})</td>
+                 <td><Badge kind={r.state} /></td>
+                 <td>{r.event}{r.flags.length > 0 && <> / <strong>{r.flags.join(", ")}</strong></>}</td>
+               </tr>
+             ))}
+-            {shown.length === 0 && <tr><td colSpan="4">No assignments at this worksite today.</td></tr>}
++            {board && rows.length === 0 && <tr><td colSpan="4">No assignments at this worksite today.</td></tr>}
+           </tbody>
+         </table>
+       </div>
+-      <p className="hint">Click a worker to see check-in time, breaks and flags.</p>
++      <p className="hint">Click a worker to see check-in time, breaks and flags. The board refreshes every minute.</p>
+ 
+       <div className="actions">
+         <button className="btn" onClick={refresh}>Refresh</button>
+@@ -67,13 +91,18 @@ export default function LiveBoard() {
+       </div>
+ 
+       {selected && (
+-        <Modal title={`Worker details / ${selected.worker}`} onClose={() => setSelected(null)}>
+-          <p><strong>Task:</strong> {selected.task} (starts {selected.start})</p>
++        <Modal title={`Worker details / ${selected.worker.name}`} onClose={() => setSelected(null)}>
++          <p><strong>Task:</strong> {selected.task.name} ({selected.task.start}-{selected.task.end})</p>
+           <p><strong>State:</strong> <Badge kind={selected.state} /></p>
+-          <p><strong>Check-in time:</strong> {selected.checkIn || "Not checked in"}</p>
++          <p><strong>Check-in time:</strong> {selected.checkIn ? selected.checkIn.time : "Not checked in"}</p>
+           <p><strong>Breaks:</strong> {selected.breaks.length ? selected.breaks.join(", ") : "None"}</p>
+           <p><strong>Flags:</strong> {selected.flags.length ? selected.flags.join(", ") : "None"}</p>
+-          {selected.flags.includes("Outside radius") && <Banner type="warning">Check-in location was outside the worksite radius. Confirm the reason with the worker.</Banner>}
++          {selected.flags.includes("Outside radius") && (
++            <Banner type="warning">
++              Check-in location was {selected.checkIn.distance != null ? `${Math.round(selected.checkIn.distance)} m` : "not available"} from the worksite.
++              Reason given: {selected.checkIn.reason || "none"}.
++            </Banner>
++          )}
+           <div className="actions">
+             <button className="btn btn-primary" onClick={() => setSelected(null)}>Close</button>
+           </div>
+diff --git a/FrontEnd/src/pages/supervisor/Reports.jsx b/FrontEnd/src/pages/supervisor/Reports.jsx
+index b1b8054..7ec43cd 100644
+--- a/FrontEnd/src/pages/supervisor/Reports.jsx
++++ b/FrontEnd/src/pages/supervisor/Reports.jsx
+@@ -1,13 +1,13 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+-import { reportSummary, worksites } from "../../data/mock";
++import { useAuth } from "../../AuthContext";
++import { api, fieldErrors } from "../../api";
+ import PageTitle from "../../components/PageTitle";
++import Banner from "../../components/Banner";
+ import Field from "../../components/Field";
+ 
+-// Demo records only exist in this date range
+-const DATA_FROM = "2026-06-22";
+-const DATA_TO = "2026-07-10";
+-const initial = { from: DATA_FROM, to: DATA_TO, site: "All" };
++// Today as YYYY-MM-DD in the company time zone
++const todayIn = (timeZone) => new Date().toLocaleDateString("en-CA", { timeZone });
+ 
+ // Line chart drawn with plain SVG
+ function LineChart({ points }) {
+@@ -18,7 +18,7 @@ function LineChart({ points }) {
+     <svg viewBox="0 0 300 140" className="line-chart" role="img" aria-label="Incidents per week">
+       <polyline fill="none" stroke="currentColor" strokeWidth="2.5" points={points.map((p, i) => `${x(i)},${y(p.count)}`).join(" ")} />
+       {points.map((p, i) => (
+-        <g key={p.week}>
++        <g key={`${p.year}-${p.week}`}>
+           <circle cx={x(i)} cy={y(p.count)} r="4" fill="currentColor" />
+           <text x={x(i)} y={y(p.count) - 10} textAnchor="middle">{p.count}</text>
+           <text x={x(i)} y="134" textAnchor="middle">{p.week}</text>
+@@ -31,40 +31,55 @@ function LineChart({ points }) {
+ // FR-SV7 compliance reports with summary cards and two charts
+ export default function Reports() {
+   const navigate = useNavigate();
++  const { user } = useAuth();
++  const today = todayIn(user.company?.timezone || "Asia/Riyadh");
++  const initial = { from: `${today.slice(0, 8)}01`, to: today, site: "" };
++
++  const [sites, setSites] = useState([]);
+   const [draft, setDraft] = useState(initial);
+   const [filters, setFilters] = useState(initial);
+-  const [error, setError] = useState("");
+-  const [forceEmpty, setForceEmpty] = useState(false);
++  const [report, setReport] = useState(null);
++  const [errors, setErrors] = useState({});
++
++  useEffect(() => {
++    api("/worksites").then(setSites).catch(() => {});
++  }, []);
++
++  useEffect(() => {
++    const params = new URLSearchParams({ from: filters.from, to: filters.to, ...(filters.site && { site: filters.site }) });
++    api(`/reports?${params}`)
++      .then((data) => { setReport(data); setErrors({}); })
++      .catch((err) => setErrors({ form: err.message, ...fieldErrors(err) }));
++  }, [filters]);
+ 
+   const setD = (e) => setDraft({ ...draft, [e.target.name]: e.target.value });
+ 
+   const apply = () => {
+-    if (!draft.from || !draft.to || draft.from >= draft.to) return setError("Start date must be before end date.");
+-    setError("");
+-    setForceEmpty(false);
++    if (!draft.from || !draft.to || draft.to < draft.from) return setErrors({ from: "Start date must be on or before end date." });
+     setFilters(draft);
+   };
+ 
+-  // No overlap with the demo records means nothing to show
+-  const empty = forceEmpty || filters.to < DATA_FROM || filters.from > DATA_TO;
+-  const r = reportSummary;
+-  const maxType = Math.max(...r.byType.map((t) => t.count));
+-  const siteLabel = filters.site === "All" ? "All authorized sites" : worksites.find((s) => s.id === filters.site).name;
++  const t = report?.tasks;
++  const inc = report?.incidents;
++  const empty = report?.empty;
++  const maxType = Math.max(...(inc?.byType.map((x) => x.count) || []), 1);
++  const siteLabel = report?.site ? report.site.name : "All authorized sites";
+ 
+   return (
+     <div>
+       <PageTitle title="Reports and summaries" />
++      {errors.form && !errors.from && !errors.to && <Banner type="danger">{errors.form}</Banner>}
+       <div className="row no-print" style={{ alignItems: "flex-end" }}>
+-        <Field label="Start date" error={error}>
++        <Field label="Start date" error={errors.from}>
+           <input type="date" name="from" value={draft.from} onChange={setD} />
+         </Field>
+-        <Field label="End date">
++        <Field label="End date" error={errors.to}>
+           <input type="date" name="to" value={draft.to} onChange={setD} />
+         </Field>
+         <Field label="Site">
+           <select name="site" value={draft.site} onChange={setD}>
+-            <option value="All">All authorized</option>
+-            {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
++            <option value="">All authorized</option>
++            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+           </select>
+         </Field>
+       </div>
+@@ -72,45 +87,49 @@ export default function Reports() {
+         <button className="btn btn-primary" onClick={apply}>Apply Filters</button>
+       </div>
+ 
+-      <p className="hint">Report for {siteLabel} / {filters.from} to {filters.to}</p>
++      {report && <p className="hint">Report for {siteLabel} / {report.from} to {report.to}</p>}
+ 
+-      {empty ? (
++      {report && empty && (
+         <div className="card muted">
+           <h2>No records match these filters</h2>
+           <p>Try a wider date range or another site.</p>
+         </div>
+-      ) : (
++      )}
++      {report && !empty && (
+         <>
+           <div className="card-grid stat-grid">
+-            <div className="card"><h3>Tasks / completed</h3><p className="stat">{r.scheduled} / {r.completed}</p></div>
+-            <div className="card"><h3>High authorizations</h3><p className="stat">{r.highAuthorizations}</p></div>
+-            <div className="card"><h3>Checklist rate</h3><p className="stat">{Math.round((r.checklistDone / r.checklistTotal) * 100)}% ({r.checklistDone}/{r.checklistTotal})</p></div>
+-            <div className="card"><h3>Missed assignments</h3><p className="stat">{r.missed}</p></div>
++            <div className="card"><h3>Assignments / completed</h3><p className="stat">{t.scheduled} / {t.completed}</p></div>
++            <div className="card"><h3>High authorizations</h3><p className="stat">{t.highAuthorizations}</p></div>
++            <div className="card">
++              <h3>Checklist rate</h3>
++              <p className="stat">{t.checklistTotal ? `${Math.round((t.checklistDone / t.checklistTotal) * 100)}% (${t.checklistDone}/${t.checklistTotal})` : "No site-days yet"}</p>
++            </div>
++            <div className="card"><h3>Missed assignments</h3><p className="stat">{t.missed}</p></div>
+           </div>
+ 
+           <div className="card-grid">
+             <div className="card">
+-              <h2>Incidents per week / counts</h2>
+-              <LineChart points={r.perWeek} />
++              <h2>Incidents per week / {inc.total} total</h2>
++              {inc.perWeek.length ? <LineChart points={inc.perWeek} /> : <p className="hint">No incidents in this period.</p>}
+             </div>
+             <div className="card">
+               <h2>Incidents by type</h2>
+-              {r.byType.map((t) => (
+-                <div className="hbar-row" key={t.type}>
+-                  <span className="hbar-label">{t.type}</span>
+-                  <div className="hbar" style={{ width: `${(t.count / maxType) * 60}%` }} />
+-                  <span>{t.count}</span>
++              {inc.byType.map((x) => (
++                <div className="hbar-row" key={x.type}>
++                  <span className="hbar-label">{x.type}</span>
++                  <div className="hbar" style={{ width: `${(x.count / maxType) * 60}%` }} />
++                  <span>{x.count}</span>
+                 </div>
+               ))}
++              {inc.byType.length === 0 && <p className="hint">No incidents in this period.</p>}
+             </div>
+           </div>
+         </>
+       )}
+ 
+       <div className="actions no-print">
+-        <button className="btn" onClick={() => window.print()} disabled={empty}>Print / Save PDF</button>
++        <button className="btn" onClick={() => window.print()} disabled={!report || empty}>Print / Save PDF</button>
+         <button className="btn" onClick={() => navigate("/incidents")}>Source records</button>
+-        <button className="btn" onClick={() => setForceEmpty(!forceEmpty)}>{forceEmpty ? "Show results" : "Empty results"}</button>
+       </div>
+     </div>
+   );
+diff --git a/FrontEnd/src/pages/worker/ReportIncident.jsx b/FrontEnd/src/pages/worker/ReportIncident.jsx
+index f40dd3d..775d1eb 100644
+--- a/FrontEnd/src/pages/worker/ReportIncident.jsx
++++ b/FrontEnd/src/pages/worker/ReportIncident.jsx
+@@ -1,25 +1,55 @@
+-// TODO: Abdulaziz – submit to POST /api/incidents (multipart with "photo") and load sites and tasks from the API instead of mock data
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { useAuth } from "../../AuthContext";
+-import { incidentTypes, tasks, worksites } from "../../data/mock";
++import { api, fieldErrors } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Field from "../../components/Field";
+ import Banner from "../../components/Banner";
+ 
++const incidentTypes = ["Heat-related", "Injury", "Equipment failure", "Missing water or shade", "Other"];
++
+ // FR-W5 report a safety incident (also used by supervisors from the incidents page)
+ export default function ReportIncident() {
+   const { user } = useAuth();
+   const navigate = useNavigate();
+-  const [form, setForm] = useState({ siteId: user.siteId || "B", taskId: "", type: "", description: "" });
++  const isWorker = user.role === "worker";
++  const [sites, setSites] = useState([]);
++  const [tasks, setTasks] = useState([]);
++  const [today, setToday] = useState("");
++  const [form, setForm] = useState({ siteId: "", taskId: "", type: "", description: "" });
+   const [photo, setPhoto] = useState(null);
+   const [errors, setErrors] = useState({});
+-  const [done, setDone] = useState(false);
++  const [done, setDone] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  // Workers report for the site of their day; supervisors pick any active site
++  useEffect(() => {
++    const load = isWorker
++      ? api("/my/day").then((day) => {
++        setSites(day.site ? [day.site] : []);
++        setTasks(day.tasks.map((t) => ({ ...t, siteId: t.site.id })));
++        setForm((f) => ({ ...f, siteId: day.site?.id || "" }));
++      })
++      : api("/worksites").then((list) => {
++        setSites(list);
++        setToday(new Date().toLocaleDateString("en-CA", { timeZone: user.company?.timezone || "Asia/Riyadh" }));
++        setForm((f) => ({ ...f, siteId: list[0]?.id || "" }));
++      });
++    load.catch((err) => setErrors({ form: err.message }));
++  }, [isWorker, user.company]);
++
++  // Supervisors see today's tasks of the chosen site
++  useEffect(() => {
++    if (isWorker || !form.siteId || !today) return;
++    api(`/tasks?site=${form.siteId}&from=${today}&to=${today}`)
++      .then((list) => setTasks(list.map((t) => ({ ...t, siteId: form.siteId }))))
++      .catch(() => setTasks([]));
++  }, [isWorker, form.siteId, today]);
+ 
+-  const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
++  const set = (e) => setForm({ ...form, [e.target.name]: e.target.value, ...(e.target.name === "siteId" && { taskId: "" }) });
+   const siteTasks = tasks.filter((t) => t.siteId === form.siteId);
+ 
+-  const submit = (e) => {
++  const submit = async (e) => {
+     e.preventDefault();
+     const err = {};
+     if (!form.siteId) err.siteId = "Worksite is required";
+@@ -28,17 +58,36 @@ export default function ReportIncident() {
+     if (photo && !["image/jpeg", "image/png"].includes(photo.type)) err.photo = "Photo must be JPG or PNG";
+     if (photo && photo.size > 5 * 1024 * 1024) err.photo = "Photo must be 5 MB or smaller";
+     setErrors(err);
+-    if (!Object.keys(err).length) setDone(true);
++    if (Object.keys(err).length) return;
++
++    // Sent as multipart so the optional photo travels with the fields
++    const body = new FormData();
++    body.append("worksite", form.siteId);
++    if (form.taskId) body.append("task", form.taskId);
++    body.append("type", form.type);
++    body.append("description", form.description.trim());
++    if (photo) body.append("photo", photo);
++
++    setBusy(true);
++    try {
++      const result = await api("/incidents", { method: "POST", body });
++      setDone(result.message);
++    } catch (error) {
++      const fields = fieldErrors(error, { worksite: "siteId", task: "taskId" });
++      setErrors(Object.keys(fields).length ? fields : { form: error.message });
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+   if (done) {
+     return (
+       <div>
+         <PageTitle title="Report incident" />
+-        <Banner type="success">Incident reported. Your supervisor has been notified.</Banner>
++        <Banner type="success">{done}</Banner>
+         <div className="actions">
+           <button className="btn btn-primary" onClick={() => navigate(-1)}>Back</button>
+-          <button className="btn" onClick={() => { setDone(false); setForm({ ...form, type: "", description: "" }); setPhoto(null); }}>Report another</button>
++          <button className="btn" onClick={() => { setDone(""); setForm({ ...form, type: "", description: "" }); setPhoto(null); }}>Report another</button>
+         </div>
+       </div>
+     );
+@@ -47,13 +96,15 @@ export default function ReportIncident() {
+   return (
+     <form onSubmit={submit} noValidate>
+       <PageTitle title="Report incident" />
++      {errors.form && <Banner type="danger">{errors.form}</Banner>}
++      {isWorker && sites.length === 0 && !errors.form && <Banner type="warning">You are not assigned to a worksite yet. Ask your supervisor.</Banner>}
+       <div className="grid-2">
+         <Field label="Worksite *" error={errors.siteId}>
+           <select name="siteId" value={form.siteId} onChange={set}>
+-            {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
++            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+           </select>
+         </Field>
+-        <Field label="Task (optional)">
++        <Field label="Task (optional)" error={errors.taskId}>
+           <select name="taskId" value={form.taskId} onChange={set}>
+             <option value="">None</option>
+             {siteTasks.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.start}-{t.end})</option>)}
+@@ -70,11 +121,11 @@ export default function ReportIncident() {
+         </Field>
+       </div>
+       <Field label="Description *" error={errors.description}>
+-        <textarea name="description" value={form.description} onChange={set} />
++        <textarea name="description" value={form.description} maxLength={1000} onChange={set} />
+       </Field>
+       <p className="hint">JPG or PNG, maximum 5 MB. Date, reporter and available weather snapshot are added automatically.</p>
+       <div className="actions">
+-        <button className="btn btn-primary" type="submit">Submit incident</button>
++        <button className="btn btn-primary" type="submit" disabled={busy}>Submit incident</button>
+         <button className="btn" type="button" onClick={() => navigate(-1)}>Cancel</button>
+       </div>
+       <p>Reporting remains available while outdoor work is paused.</p>
+diff --git a/README.md b/README.md
+index 9785a25..ea99ee4 100644
+--- a/README.md
++++ b/README.md
+@@ -78,8 +78,8 @@ least 44 px tall with 16 px text.
+ Every screen is interactive: form validation with inline errors, modals for confirmations,
+ filters and search, status changes (check in, break, complete), charts drawn with plain SVG and divs,
+ print-friendly reports, and notifications that mark as read and link to their pages.
+-Login, registration, profile and the worker screens are saved in MongoDB through the API. The remaining
+-screens are being switched from `mock.js` to the API by their owners during Milestone 5.
++Every screen reads and saves its data in MongoDB through the API. `src/data/mock.js` now only holds shared
++constants such as role labels, risk icons and checklist items.
+ 
+ ## Built with
+ 
+diff --git a/BackEnd/postman/fixtures/incident-photo.png b/BackEnd/postman/fixtures/incident-photo.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c23683c55d36a5514395dfb0ff8fe87f421a6522
+GIT binary patch
+literal 69
+zcmeAS@N?(olHy`uVBq!ia0vp^j3CUx1SBVv2j2ryJf1F&Ar*6yf81Kaz`(-JIOFN1
+RS=vBx22WQ%mvv4FO#sa|5KjOA
+
+literal 0
+HcmV?d00001
+
+diff --git a/BackEnd/postman/fixtures/not-an-image.txt b/BackEnd/postman/fixtures/not-an-image.txt
+new file mode 100644
+index 0000000..ca28c31
+--- /dev/null
++++ b/BackEnd/postman/fixtures/not-an-image.txt
+@@ -0,0 +1 @@
++This file is used to test that only JPG and PNG photos are accepted.
+diff --git a/BackEnd/src/services/period.js b/BackEnd/src/services/period.js
+new file mode 100644
+index 0000000..3ffdf33
+--- /dev/null
++++ b/BackEnd/src/services/period.js
+@@ -0,0 +1,28 @@
++import { nowInZone } from "../utils/time.js";
++
++// Calendar date n days after "YYYY-MM-DD"
++export function addDays(date, n) {
++  const d = new Date(`${date}T12:00:00Z`);
++  d.setUTCDate(d.getUTCDate() + n);
++  return d.toISOString().slice(0, 10);
++}
++
++// The instant a calendar date starts in a time zone, e.g. 2026-12-05 in Riyadh is 2026-12-04T21:00Z
++export function startOfDay(date, timeZone) {
++  const guess = new Date(`${date}T00:00:00Z`);
++  const local = nowInZone(timeZone, guess);
++  const offset = Date.parse(`${local.date}T${local.time}:00Z`) - guess.getTime();
++  return new Date(guess.getTime() - offset);
++}
++
++// Mongo filter for a Date field between two calendar dates, both included
++export function dateRange(from, to, timeZone) {
++  if (!from && !to) return null;
++  return {
++    ...(from && { $gte: startOfDay(from, timeZone) }),
++    ...(to && { $lt: startOfDay(addDays(to, 1), timeZone) }),
++  };
++}
++
++// Date and time of an instant as shown to users of a company
++export const localStamp = (at, timeZone) => nowInZone(timeZone, at);
+diff --git a/BackEnd/tests/liveBoard.test.js b/BackEnd/tests/liveBoard.test.js
+new file mode 100644
+index 0000000..d1b47cb
+--- /dev/null
++++ b/BackEnd/tests/liveBoard.test.js
+@@ -0,0 +1,25 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { assignmentState } from "../src/controllers/liveBoard.controller.js";
++
++const task = { date: "2026-07-10", start: "09:00" };
++const scheduled = { status: "Scheduled", breaks: [] };
++const at = (time, date = "2026-07-10") => ({ date, time });
++
++test("before the start a worker is not checked in yet (FR-SV5)", () => {
++  assert.deepEqual(assignmentState(task, scheduled, at("08:40")), { state: "Not checked in", event: "Starts 09:00" });
++});
++
++test("up to 29 minutes after the start a worker is Late", () => {
++  assert.deepEqual(assignmentState(task, scheduled, at("09:29")), { state: "Late", event: "Start +29 min" });
++});
++
++test("30 minutes after the start without a check-in a worker is Missed", () => {
++  assert.equal(assignmentState(task, scheduled, at("09:30")).state, "Missed");
++  assert.equal(assignmentState(task, scheduled, at("08:00", "2026-07-11")).state, "Missed");
++});
++
++test("a checked-in worker shows their saved status", () => {
++  const onBreak = { status: "On break", checkIn: { time: "08:58" }, breaks: [{ start: "09:45" }] };
++  assert.deepEqual(assignmentState(task, onBreak, at("10:00")), { state: "On break", event: "Break 09:45" });
++});
+diff --git a/BackEnd/tests/period.test.js b/BackEnd/tests/period.test.js
+new file mode 100644
+index 0000000..2df6962
+--- /dev/null
++++ b/BackEnd/tests/period.test.js
+@@ -0,0 +1,18 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { addDays, dateRange, startOfDay } from "../src/services/period.js";
++
++test("a Riyadh day starts at 21:00 UTC the day before", () => {
++  assert.equal(startOfDay("2026-12-05", "Asia/Riyadh").toISOString(), "2026-12-04T21:00:00.000Z");
++});
++
++test("addDays crosses month and year ends", () => {
++  assert.equal(addDays("2026-12-31", 1), "2027-01-01");
++});
++
++test("dateRange includes the whole last day", () => {
++  const range = dateRange("2026-12-01", "2026-12-05", "Asia/Riyadh");
++  assert.equal(range.$gte.toISOString(), "2026-11-30T21:00:00.000Z");
++  assert.equal(range.$lt.toISOString(), "2026-12-05T21:00:00.000Z");
++  assert.equal(dateRange(undefined, undefined, "Asia/Riyadh"), null);
++});

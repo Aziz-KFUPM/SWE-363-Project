@@ -1,0 +1,2335 @@
+diff --git a/BackEnd/README.md b/BackEnd/README.md
+index cb9de65..7ef2bf7 100644
+--- a/BackEnd/README.md
++++ b/BackEnd/README.md
+@@ -109,7 +109,7 @@ to `errorHandler`, so controllers simply `throw new AppError(status, message)`.
+ 
+ ## Testing
+ 
+-- `npm test` runs unit tests for distance, time and check-in window helpers. Abdulrahman's risk and scheduling tests are listed as TODO.
++- `npm test` runs unit tests for distance, time, check-in windows, heat index and scheduling checks.
+ - Postman: import `postman/HeatShield.postman_collection.json`, run `npm run seed`, then run the collection.
+   Every request checks its expected status code. Seed again before each full run, because the run changes
+   data (it completes a task and changes a password). The same file runs on the command line:
+@@ -281,24 +281,46 @@ Sending the same request with `"reason": "Gate locked, waiting at side entrance"
+ 
+ ### Worksites, weather, tasks, checklists – Abdulrahman (FR-SV1 to FR-SV4)
+ 
+-> TODO: to be documented by Abdulrahman – for every route add the body, success response, errors and one example, like the sections above.
++All routes in this section require a supervisor or admin cookie (401 without login, 403 for other roles).
++Invalid IDs, inputs or date ranges return 400; records from another company return 404.
+ 
+-| Method | Path | Auth | Purpose |
++| Method and path | Body or query example | Success | Other errors |
+ |---|---|---|---|
+-| GET | `/worksites?search=` | supervisor, admin | list sites |
+-| POST | `/worksites` | supervisor, admin | create site with workers |
+-| GET | `/worksites/:id` | supervisor, admin | one site |
+-| PATCH | `/worksites/:id` | supervisor, admin | edit site |
+-| DELETE | `/worksites/:id` | supervisor, admin | archive site, cancel its future tasks |
+-| GET | `/weather` | supervisor, admin | dashboard cards |
+-| GET | `/weather/:siteId/forecast` | supervisor, admin | hourly forecast |
+-| POST | `/weather/refresh` | supervisor, admin | refresh from Open-Meteo |
+-| GET | `/tasks?site=&from=&to=` | supervisor, admin | planner week |
+-| POST | `/tasks` | supervisor, admin | schedule with restricted and risk checks |
+-| PATCH | `/tasks/:id` | supervisor, admin | edit with the same checks |
+-| DELETE | `/tasks/:id` | supervisor, admin | cancel |
+-| GET | `/checklists?site=&date=` | supervisor, admin | checklists |
+-| POST | `/checklists` | supervisor, admin | submit checklist |
++| GET `/worksites?search=Pump` | Optional name or project search | 200 active site array | |
++| GET `/worksites/workers` | – | 200 active company workers as `[{id, name}]` | |
++| POST `/worksites` | `{"name":"Pump station","location":{"lat":26.306,"lng":50.147},"workers":[]}` | 201 site with `id`, `name`, `location`, `workers`, `status`; optional `project` and `location.address` | 400 invalid workers, 409 duplicate name |
++| GET `/worksites/:id` | – | 200 site plus `futureTasks` count | 404 |
++| PATCH `/worksites/:id` | `{"project":"Pump replacement"}` | 200 updated site | 404, 409 duplicate name or archived |
++| DELETE `/worksites/:id` | – | 200 `{"cancelledTasks":1}`; archives site and notifies affected workers | 404 |
++| GET `/weather` | – | 200 `{date, restriction, sites, stale}`; each site contains `site`, `current`, `fetchedAt`, `ready`, `stale` | |
++| GET `/weather/:siteId/forecast` | – | 200 `{worksite, date, hourly, fetchedAt, restrictedPeriods, stale}` | 404 missing or archived site |
++| POST `/weather/refresh` | – | 200 same as `/weather`; requests live data when the cache is due | |
++| GET `/tasks?site=<id>&from=2026-12-07&to=2026-12-13` | Each filter optional | 200 scheduled task array | 404 site |
++| POST `/tasks` | `{"name":"Inspect pumps","worksite":"<id>","date":"2026-12-07","start":"07:00","end":"08:00","workers":["<worker-id>"]}` | 201 task with `id`, `assignments`, and `forecastLevel` | 400 invalid time/date or workers, or missing `highRiskReason` for High; 404 site; 409 restricted, Extreme or double-booked |
++| PATCH `/tasks/:id` | `{"end":"08:30","highRiskReason":"Supervisor approved the revised plan."}` | 200 updated task | Same checks as create; 404 task or 409 started/cancelled task |
++| DELETE `/tasks/:id` | – | 204; cancels the task and notifies assigned workers | 404 task, 409 started task |
++| GET `/checklists?site=<id>&date=2026-12-05` | Each filter optional | 200 checklist array, newest date and revision first | 404 site |
++| POST `/checklists` | `worksite`, `items: [{name, answer}]`, optional `note` (example below) | 201 checklist with `date`, `ready`, `revision`, and `submittedBy` | 400 incomplete or invalid answers; 404 missing or archived site |
++
++Weather fields include `temp` and `heatIndex` in °C, `humidity` as a percentage, and `level`. If Open-Meteo
++is unavailable, `stale` is true and the most recent available reading retains its `fetchedAt` timestamp.
++For a task without hourly data, `forecastLevel` is `null`; restricted periods and worker conflicts still apply.
++
++Example: submit today's checklist. Any No sets `ready` to `false` on the saved revision.
++
++```json
++{
++  "worksite": "<site-id>",
++  "items": [
++    { "name": "Drinking water", "answer": "No" },
++    { "name": "Shaded area", "answer": "Yes" },
++    { "name": "Separate rest area", "answer": "Yes" },
++    { "name": "Protective equipment", "answer": "Yes" },
++    { "name": "First-aid kit", "answer": "Yes" }
++  ],
++  "note": "Water supply needs replenishment."
++}
++```
+ 
+ ### Incidents, live board, reports, users, rules, notifications – Abdulaziz (FR-W5, FR-SV5 to FR-SV7, FR-A1, FR-A2, FR-N1)
+ 
+diff --git a/BackEnd/postman/HeatShield.postman_collection.json b/BackEnd/postman/HeatShield.postman_collection.json
+index 6e7deea..c53c266 100644
+--- a/BackEnd/postman/HeatShield.postman_collection.json
++++ b/BackEnd/postman/HeatShield.postman_collection.json
+@@ -1399,8 +1399,204 @@
+     },
+     {
+       "name": "Abdulrahman – worksites, weather, tasks, checklists",
+-      "description": "TODO: to be implemented by Abdulrahman – add a success and every error case for each route",
+-      "item": []
++      "description": "Tests the supervisor routes using a temporary worksite and the seeded supervisor and worker accounts.",
++      "event": [
++        {
++          "listen": "test",
++          "script": {
++            "type": "text/javascript",
++            "exec": [
++              "const name = pm.info.requestName;",
++              "const status = Number(name.match(/\\((\\d+)\\)$/)[1]);",
++              "pm.test(`status is ${status}`, () => pm.response.to.have.status(status));",
++              "if (pm.response.code === 200 && name.startsWith('Worker options')) {",
++              "  const date = new Date(Date.now() + 4 * 86400000);",
++              "  const restricted = new Date(Date.UTC(date.getUTCFullYear(), 6, 10));",
++              "  if (restricted <= date) restricted.setUTCFullYear(restricted.getUTCFullYear() + 1);",
++              "  pm.collectionVariables.set('svName', `Postman worksite ${Date.now()}`);",
++              "  pm.collectionVariables.set('svWorker', pm.response.json()[0].id);",
++              "  pm.collectionVariables.set('svDate', date.toISOString().slice(0, 10));",
++              "  pm.collectionVariables.set('svRestrictedDate', restricted.toISOString().slice(0, 10));",
++              "}",
++              "if (pm.response.code === 201 && name.startsWith('Create worksite')) pm.collectionVariables.set('svSite', pm.response.json().id);",
++              "if (pm.response.code === 201 && name.startsWith('Schedule task')) pm.collectionVariables.set('svTask', pm.response.json().id);",
++              "if (pm.response.code === 201 && name.startsWith('Submit checklist')) {",
++              "  const checklist = pm.response.json();",
++              "  pm.collectionVariables.set('svChecklistDate', checklist.date);",
++              "  pm.test('site is not ready', () => pm.expect(checklist.ready).to.eql(false));",
++              "}",
++              "if (pm.response.code === 200 && name.startsWith('Archive worksite')) {",
++              "  pm.test('one future task cancelled', () => pm.expect(pm.response.json().cancelledTasks).to.eql(1));",
++              "}"
++            ]
++          }
++        }
++      ],
++      "item": [
++        {
++          "name": "Log out (204)",
++          "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" }
++        },
++        {
++          "name": "Worksites without a login (401)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/worksites" }
++        },
++        {
++          "name": "Login as worker (200)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/auth/login",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"email\":\"worker@heatshield.test\",\"password\":\"HeatDemo1!\"}" }
++          }
++        },
++        {
++          "name": "Worker cannot open planner (403)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/tasks" }
++        },
++        {
++          "name": "Login as supervisor (200)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/auth/login",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"email\":\"supervisor@heatshield.test\",\"password\":\"HeatDemo1!\"}" }
++          }
++        },
++        {
++          "name": "Worker options (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/workers" }
++        },
++        {
++          "name": "Worksite missing required location (400)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/worksites",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"Invalid site\"}" }
++          }
++        },
++        {
++          "name": "Create worksite (201)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/worksites",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"{{svName}}\",\"location\":{\"lat\":26.306,\"lng\":50.147},\"workers\":[\"{{svWorker}}\"]}" }
++          }
++        },
++        {
++          "name": "Duplicate worksite (409)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/worksites",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"{{svName}}\",\"location\":{\"lat\":26.306,\"lng\":50.147}}" }
++          }
++        },
++        {
++          "name": "Search worksites (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/worksites?search=Postman" }
++        },
++        {
++          "name": "Read worksite (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/{{svSite}}" }
++        },
++        {
++          "name": "Read missing worksite (404)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/000000000000000000000000" }
++        },
++        {
++          "name": "Update worksite (200)",
++          "request": {
++            "method": "PATCH", "url": "{{baseUrl}}/worksites/{{svSite}}",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"project\":\"Pump replacement\"}" }
++          }
++        },
++        {
++          "name": "Weather dashboard (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/weather" }
++        },
++        {
++          "name": "Hourly forecast (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/weather/{{svSite}}/forecast" }
++        },
++        {
++          "name": "Refresh weather (200)",
++          "request": { "method": "POST", "url": "{{baseUrl}}/weather/refresh" }
++        },
++        {
++          "name": "Schedule task (201)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/tasks",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"Check pumps\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:00\",\"end\":\"07:00\",\"workers\":[\"{{svWorker}}\"]}" }
++          }
++        },
++        {
++          "name": "Double-booked worker (409)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/tasks",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"Overlapping task\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:30\",\"end\":\"08:00\",\"workers\":[\"{{svWorker}}\"]}" }
++          }
++        },
++        {
++          "name": "Restricted period (409)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/tasks",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"Restricted task\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svRestrictedDate}}\",\"start\":\"12:30\",\"end\":\"13:00\",\"workers\":[\"{{svWorker}}\"]}" }
++          }
++        },
++        {
++          "name": "Edit task (200)",
++          "request": {
++            "method": "PATCH", "url": "{{baseUrl}}/tasks/{{svTask}}",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"end\":\"07:30\"}" }
++          }
++        },
++        {
++          "name": "Planner tasks (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/tasks?site={{svSite}}&from={{svDate}}&to={{svDate}}" }
++        },
++        {
++          "name": "Cancel task (204)",
++          "request": { "method": "DELETE", "url": "{{baseUrl}}/tasks/{{svTask}}" }
++        },
++        {
++          "name": "Missing checklist answers (400)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/checklists",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"worksite\":\"{{svSite}}\",\"items\":[]}" }
++          }
++        },
++        {
++          "name": "Submit checklist (201)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/checklists",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": {
++              "mode": "raw",
++              "raw": "{\"worksite\":\"{{svSite}}\",\"items\":[{\"name\":\"Drinking water\",\"answer\":\"No\"},{\"name\":\"Shaded area\",\"answer\":\"Yes\"},{\"name\":\"Separate rest area\",\"answer\":\"Yes\"},{\"name\":\"Protective equipment\",\"answer\":\"Yes\"},{\"name\":\"First-aid kit\",\"answer\":\"Yes\"}]}"
++            }
++          }
++        },
++        {
++          "name": "Read checklist (200)",
++          "request": { "method": "GET", "url": "{{baseUrl}}/checklists?site={{svSite}}&date={{svChecklistDate}}" }
++        },
++        {
++          "name": "Schedule future task for archive (201)",
++          "request": {
++            "method": "POST", "url": "{{baseUrl}}/tasks",
++            "header": [{ "key": "Content-Type", "value": "application/json" }],
++            "body": { "mode": "raw", "raw": "{\"name\":\"Future shift\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:00\",\"end\":\"07:00\",\"workers\":[\"{{svWorker}}\"]}" }
++          }
++        },
++        {
++          "name": "Archive worksite (200)",
++          "request": { "method": "DELETE", "url": "{{baseUrl}}/worksites/{{svSite}}" }
++        }
++      ]
+     },
+     {
+       "name": "Abdulaziz – incidents, live board, reports, users, rules, notifications",
+@@ -1408,4 +1604,4 @@
+       "item": []
+     }
+   ]
+-}
+\ No newline at end of file
++}
+diff --git a/BackEnd/src/controllers/checklists.controller.js b/BackEnd/src/controllers/checklists.controller.js
+index 829395c..4925216 100644
+--- a/BackEnd/src/controllers/checklists.controller.js
++++ b/BackEnd/src/controllers/checklists.controller.js
+@@ -1,9 +1,33 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV4 Daily site checklist
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Checklist, { checklistItems } from "../models/Checklist.js";
++import Worksite from "../models/Worksite.js";
++import { audit } from "../services/audit.js";
++import { changeSchedule } from "../services/scheduling.js";
++import AppError from "../utils/AppError.js";
++import { nowInZone } from "../utils/time.js";
+ 
+-// GET / – ?site=&date=
+-export const listChecklists = notImplemented;
++export async function listChecklists(req, res) {
++  const company = req.user.company._id;
++  const { site, date } = req.query;
++  if (site && !await Worksite.exists({ _id: site, company })) throw new AppError(404, "Worksite not found");
++  const filter = { company, ...(site && { worksite: site }), ...(date && { date }) };
++  res.json(await Checklist.find(filter).sort({ date: -1, revision: -1 }).populate("submittedBy", "name"));
++}
+ 
+-// POST / – every item answered; any No -> ready false; revision + 1; audit
+-export const submitChecklist = notImplemented;
++export async function submitChecklist(req, res) {
++  const company = req.user.company._id;
++  const { worksite, items, note } = req.body;
++  const saved = await changeSchedule(company, async () => {
++    if (!await Worksite.exists({ _id: worksite, company, status: "Active" })) throw new AppError(404, "Active worksite not found");
++    const { date } = nowInZone(req.user.company.timezone);
++    const day = { company, worksite, date };
++    const previous = await Checklist.findOne(day).sort({ revision: -1 });
++    const answers = checklistItems.map((name) => ({ name, answer: items.find((item) => item.name === name).answer }));
++    const entry = await Checklist.create({
++      ...day, items: answers, note, submittedBy: req.user._id,
++      ready: answers.every(({ answer }) => answer === "Yes"), revision: (previous?.revision || 0) + 1,
++    });
++    await audit(req.user, "checklist.submit", { type: "Checklist", id: entry._id }, { ready: entry.ready, revision: entry.revision });
++    return entry.populate("submittedBy", "name");
++  });
++  res.status(201).json(saved);
++}
+diff --git a/BackEnd/src/controllers/tasks.controller.js b/BackEnd/src/controllers/tasks.controller.js
+index afd7b2f..3cd2903 100644
+--- a/BackEnd/src/controllers/tasks.controller.js
++++ b/BackEnd/src/controllers/tasks.controller.js
+@@ -1,15 +1,110 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV3 Schedule and manage tasks
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Company from "../models/Company.js";
++import Task from "../models/Task.js";
++import User from "../models/User.js";
++import Worksite from "../models/Worksite.js";
++import AppError from "../utils/AppError.js";
++import { audit } from "../services/audit.js";
++import { notify } from "../services/notify.js";
++import { changeSchedule, checkSlot } from "../services/scheduling.js";
+ 
+-// GET / – ?site=&from=&to= for the weekly planner
+-export const listTasks = notImplemented;
++const locked = { $elemMatch: { status: { $nin: ["Scheduled", "Missed"] } } };
+ 
+-// POST / – run checkSlot: restricted/Extreme -> 409, High without reason -> 400, notify workers, audit High
+-export const createTask = notImplemented;
++export async function listTasks(req, res) {
++  const company = req.user.company._id;
++  const { site, from, to } = req.query;
++  if (site && !await Worksite.exists({ _id: site, company })) throw new AppError(404, "Worksite not found");
++  const tasks = await Task.find({
++    company, status: "Scheduled",
++    ...(site && { worksite: site }),
++    ...((from || to) && { date: { ...(from && { $gte: from }), ...(to && { $lte: to }) } }),
++  }).sort({ date: 1, start: 1 });
++  res.json(tasks);
++}
+ 
+-// PATCH /:id – same checks; tasks already in progress or completed cannot move -> 409
+-export const updateTask = notImplemented;
++async function loadTask(req) {
++  const task = await Task.findOne({ _id: req.params.id, company: req.user.company._id });
++  if (!task) throw new AppError(404, "Task not found");
++  return task;
++}
+ 
+-// DELETE /:id – status Cancelled, notify workers
+-export const cancelTask = notImplemented;
++async function saveTask(req, existing) {
++  const fields = ["worksite", "name", "date", "start", "end", "instructions", "highRiskReason"];
++  const values = Object.fromEntries(fields.map((key) => [key, req.body?.[key] ?? existing?.[key]]));
++  const workers = [...new Set((req.body?.workers ?? existing?.assignments.map(({ worker }) => worker) ?? []).map(String))];
++  const company = await Company.findById(req.user.company._id);
++  const worksite = await Worksite.findOne({ _id: values.worksite, company: company._id, status: "Active" });
++  if (!worksite) throw new AppError(404, "Active worksite not found");
++
++  const members = new Set(worksite.workers.map(String));
++  const eligible = await User.countDocuments({ _id: { $in: workers }, company: company._id, role: "worker", status: "Active" });
++  if (!workers.length || workers.length !== eligible || workers.some((worker) => !members.has(worker))) {
++    throw new AppError(400, "Assign active workers from this worksite", [{ field: "workers", message: "Assign active workers from this worksite" }]);
++  }
++  const { level, errors } = await checkSlot({ ...values, company, worksite, workers, taskId: existing?._id });
++  if (errors.length) {
++    const [{ status, field, message }] = errors;
++    throw new AppError(status, message, [{ field, message }]);
++  }
++  if (level === "High" && !values.highRiskReason?.trim()) {
++    const message = "High risk: a written reason is required to save";
++    throw new AppError(400, message, [{ field: "highRiskReason", message }]);
++  }
++
++  const previous = existing?.assignments.map(({ worker }) => String(worker)) || [];
++  const sameSlot = existing && String(existing.worksite) === String(worksite._id)
++    && existing.date === values.date && existing.start === values.start && existing.end === values.end;
++  const assignments = workers.map((worker) =>
++    (sameSlot && existing.assignments.find((entry) => String(entry.worker) === worker)) || { worker });
++  const update = {
++    ...values, assignments, forecastLevel: level,
++    highRiskReason: level === "High" ? values.highRiskReason : "",
++  };
++  const task = existing
++    ? await Task.findOneAndUpdate(
++      { _id: existing._id, company: company._id, status: "Scheduled", assignments: { $not: locked } },
++      update, { returnDocument: "after", runValidators: true },
++    )
++    : await Task.create({ ...update, company: company._id, createdBy: req.user._id });
++  if (!task) throw new AppError(409, "Tasks that have started or been cancelled cannot be edited");
++
++  if (level === "High") {
++    await audit(req.user, "task.high-risk", { type: "Task", id: task._id }, { reason: task.highRiskReason, date: task.date });
++  }
++  const changed = workers.filter((worker) => previous.includes(worker));
++  await Promise.all([
++    notify(company._id, workers.filter((worker) => !previous.includes(worker)), "task", `Task assigned: ${task.name}.`, "/my-day"),
++    notify(company._id, changed, "task", `Task changed: ${task.name}.`, "/my-day"),
++    notify(company._id, previous.filter((worker) => !workers.includes(worker)), "task", `Task assignment cancelled: ${task.name}.`, "/my-day"),
++  ]);
++  return task;
++}
++
++export async function createTask(req, res) {
++  const task = await changeSchedule(req.user.company._id, () => saveTask(req));
++  res.status(201).json(task);
++}
++
++export async function updateTask(req, res) {
++  const task = await changeSchedule(req.user.company._id, async () => {
++    const existing = await loadTask(req);
++    if (existing.status !== "Scheduled" || existing.assignments.some(({ status }) => !["Scheduled", "Missed"].includes(status))) {
++      throw new AppError(409, "Tasks that have started or been cancelled cannot be edited");
++    }
++    return saveTask(req, existing);
++  });
++  res.json(task);
++}
++
++export async function cancelTask(req, res) {
++  await changeSchedule(req.user.company._id, async () => {
++    const task = await loadTask(req);
++    if (task.status === "Cancelled") return;
++    const cancelled = await Task.findOneAndUpdate(
++      { _id: task._id, company: task.company, status: "Scheduled", assignments: { $not: locked } },
++      { status: "Cancelled" },
++    );
++    if (!cancelled) throw new AppError(409, "Tasks that have started cannot be cancelled");
++    await notify(task.company, task.assignments.map(({ worker }) => worker), "task", `Task cancelled: ${task.name}.`, "/my-day");
++  });
++  res.sendStatus(204);
++}
+diff --git a/BackEnd/src/controllers/weather.controller.js b/BackEnd/src/controllers/weather.controller.js
+index 2b255ea..57bf5e8 100644
+--- a/BackEnd/src/controllers/weather.controller.js
++++ b/BackEnd/src/controllers/weather.controller.js
+@@ -1,12 +1,50 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV2 Weather-risk dashboard
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Company from "../models/Company.js";
++import Worksite from "../models/Worksite.js";
++import AppError from "../utils/AppError.js";
++import { nowInZone } from "../utils/time.js";
++import { getLatest } from "../services/weather.js";
++import { riskLevel } from "../services/risk.js";
++import { restrictionFor, siteReady } from "../services/workday.js";
++import { restrictedPeriods } from "../services/scheduling.js";
+ 
+-// GET / – latest reading per active site + readiness from today's checklist
+-export const getDashboard = notImplemented;
++const rate = (conditions, rules) => ({ ...conditions, level: riskLevel(conditions.heatIndex, rules) });
+ 
+-// GET /:siteId/forecast – hourly today and tomorrow with level per hour
+-export const getForecast = notImplemented;
++export async function getDashboard(req, res) {
++  const company = await Company.findById(req.user.company._id);
++  const { date } = nowInZone(company.timezone);
++  const sites = await Worksite.find({ company: company._id, status: "Active" }).sort({ name: 1 });
++  const cards = await Promise.all(sites.map(async (site) => {
++    const [{ reading, stale }, ready] = await Promise.all([getLatest(site, company), siteReady(site._id, date)]);
++    return {
++      site: { id: site.id, name: site.name },
++      current: reading ? rate(reading.current.toObject(), company.rules) : null,
++      fetchedAt: reading?.fetchedAt || null,
++      ready,
++      stale,
++    };
++  }));
++  const restriction = restrictionFor({ restrictedPeriods: restrictedPeriods(company, date.slice(0, 4)) }, date);
++  res.json({ date, restriction, sites: cards, stale: cards.some((card) => card.stale) });
++}
+ 
+-// POST /refresh – force refresh; on API failure return stored data with stale: true
+-export const refreshWeather = notImplemented;
++export async function getForecast(req, res) {
++  const company = await Company.findById(req.user.company._id);
++  const site = await Worksite.findOne({ _id: req.params.siteId, company: company._id, status: "Active" });
++  if (!site) throw new AppError(404, "Active worksite not found");
++  const { reading, stale } = await getLatest(site, company);
++  const { date } = nowInZone(company.timezone);
++  const next = new Date(`${date}T00:00:00Z`);
++  next.setUTCDate(next.getUTCDate() + 1);
++  const tomorrow = next.toISOString().slice(0, 10);
++  const hourly = (reading?.hourly || []).filter(({ time }) => time.slice(0, 10) >= date && time.slice(0, 10) <= tomorrow);
++  res.json({
++    worksite: site.id,
++    date,
++    hourly: hourly.map((hour) => rate(hour.toObject(), company.rules)),
++    fetchedAt: reading?.fetchedAt || null,
++    restrictedPeriods: restrictedPeriods(company, date.slice(0, 4)),
++    stale,
++  });
++}
++
++export const refreshWeather = getDashboard;
+diff --git a/BackEnd/src/controllers/worksites.controller.js b/BackEnd/src/controllers/worksites.controller.js
+index 34b6cb5..9ad8a6a 100644
+--- a/BackEnd/src/controllers/worksites.controller.js
++++ b/BackEnd/src/controllers/worksites.controller.js
+@@ -1,18 +1,102 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV1 Manage worksites
+-// Replace each notImplemented with an async (req, res) handler; throw AppError for failures
+-import notImplemented from "../utils/notImplemented.js";
++import Worksite from "../models/Worksite.js";
++import User from "../models/User.js";
++import Task from "../models/Task.js";
++import AppError from "../utils/AppError.js";
++import { nowInZone } from "../utils/time.js";
++import { notify } from "../services/notify.js";
++import { changeSchedule } from "../services/scheduling.js";
+ 
+-// GET / – list active sites, ?search= filters by name or project
+-export const listWorksites = notImplemented;
++const workerFilter = (company) => ({ company, role: "worker", status: "Active" });
+ 
+-// POST / – name and location required, name unique per company -> 201
+-export const createWorksite = notImplemented;
++const futureTasks = (site, timezone) => {
++  const { date, time } = nowInZone(timezone);
++  return {
++    company: site.company, worksite: site._id, status: "Scheduled",
++    $or: [{ date: { $gt: date } }, { date, start: { $gte: time } }],
++    assignments: { $not: { $elemMatch: { status: { $nin: ["Scheduled", "Missed"] } } } },
++  };
++};
+ 
+-// GET /:id – one site with its workers
+-export const getWorksite = notImplemented;
++async function loadSite(req) {
++  const site = await Worksite.findOne({ _id: req.params.id, company: req.user.company._id });
++  if (!site) throw new AppError(404, "Worksite not found");
++  return site;
++}
+ 
+-// PATCH /:id – edit name, project, location, workers
+-export const updateWorksite = notImplemented;
++export async function listWorksites(req, res) {
++  const filter = { company: req.user.company._id, status: "Active" };
++  if (req.query.search) {
++    const text = req.query.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++    const match = new RegExp(text, "i");
++    filter.$or = [{ name: match }, { project: match }];
++  }
++  res.json(await Worksite.find(filter).sort({ name: 1 }));
++}
+ 
+-// DELETE /:id – archive the site, cancel its future tasks, notify workers
+-export const deleteWorksite = notImplemented;
++export async function listWorkers(req, res) {
++  res.json(await User.find(workerFilter(req.user.company._id)).select("name").sort({ name: 1 }));
++}
++
++async function siteValues(body, company) {
++  const values = {};
++  for (const key of ["name", "project"]) {
++    if (body?.[key] !== undefined) values[key] = body[key];
++  }
++  if (body?.location) {
++    for (const key of ["lat", "lng", "address"]) {
++      if (body.location[key] !== undefined) values[`location.${key}`] = body.location[key];
++    }
++  }
++  if (body?.workers) {
++    const workers = [...new Set(body.workers)];
++    const count = await User.countDocuments({ ...workerFilter(company), _id: { $in: workers } });
++    if (count !== workers.length) throw new AppError(400, "Select workers from your company");
++    values.workers = workers;
++  }
++  return values;
++}
++
++export async function createWorksite(req, res) {
++  const company = req.user.company._id;
++  const values = await siteValues(req.body, company);
++  res.status(201).json(await Worksite.create({ ...values, company }));
++}
++
++export async function getWorksite(req, res) {
++  const site = await loadSite(req);
++  const count = await Task.countDocuments(futureTasks(site, req.user.company.timezone));
++  res.json({ ...site.toJSON(), futureTasks: count });
++}
++
++export async function updateWorksite(req, res) {
++  const site = await changeSchedule(req.user.company._id, async () => {
++    const existing = await loadSite(req);
++    if (existing.status !== "Active") throw new AppError(409, "Archived worksites cannot be edited");
++    existing.set(await siteValues(req.body, existing.company));
++    return existing.save();
++  });
++  res.json(site);
++}
++
++export async function deleteWorksite(req, res) {
++  const cancelledTasks = await changeSchedule(req.user.company._id, async () => {
++    const site = await loadSite(req);
++    if (site.status === "Active") {
++      site.status = "Archived";
++      await site.save();
++    }
++    const filter = futureTasks(site, req.user.company.timezone);
++    const tasks = await Task.find(filter).select("assignments");
++    const workers = new Set();
++    let count = 0;
++    for (const task of tasks) {
++      const result = await Task.updateOne({ ...filter, _id: task._id }, { status: "Cancelled" });
++      if (!result.modifiedCount) continue;
++      count += 1;
++      for (const { worker } of task.assignments) workers.add(String(worker));
++    }
++    await notify(site.company, [...workers], "task", `Future tasks cancelled at ${site.name}.`, "/my-day");
++    return count;
++  });
++  res.json({ cancelledTasks });
++}
+diff --git a/BackEnd/src/models/Checklist.js b/BackEnd/src/models/Checklist.js
+index 8433ea7..e08ee68 100644
+--- a/BackEnd/src/models/Checklist.js
++++ b/BackEnd/src/models/Checklist.js
+@@ -1,8 +1,9 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV4 daily checklist model (fields agreed in the plan; extend but do not rename)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ import { DATE_REGEX } from "../utils/time.js";
+ 
++export const checklistItems = ["Drinking water", "Shaded area", "Separate rest area", "Protective equipment", "First-aid kit"];
++
+ const checklistSchema = new mongoose.Schema({
+   company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
+   worksite: { type: mongoose.Schema.Types.ObjectId, ref: "Worksite", required: true },
+@@ -14,6 +15,6 @@ const checklistSchema = new mongoose.Schema({
+   revision: { type: Number, default: 1 },
+ }, { timestamps: true, toJSON: jsonOptions });
+ 
+-checklistSchema.index({ worksite: 1, date: -1 });
++checklistSchema.index({ worksite: 1, date: -1, revision: -1 }, { unique: true });
+ 
+ export default mongoose.model("Checklist", checklistSchema);
+diff --git a/BackEnd/src/models/Task.js b/BackEnd/src/models/Task.js
+index e6e7b59..def428b 100644
+--- a/BackEnd/src/models/Task.js
++++ b/BackEnd/src/models/Task.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV3 task model (fields agreed in the plan; extend but do not rename, Aziz's check-in code uses assignments)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ import { DATE_REGEX, TIME_REGEX } from "../utils/time.js";
+diff --git a/BackEnd/src/models/WeatherReading.js b/BackEnd/src/models/WeatherReading.js
+index d4f467b..b9cc496 100644
+--- a/BackEnd/src/models/WeatherReading.js
++++ b/BackEnd/src/models/WeatherReading.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV2 cached weather per site (fields agreed in the plan; extend but do not rename)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ 
+@@ -15,6 +14,7 @@ const hourSchema = new mongoose.Schema({
+ const weatherReadingSchema = new mongoose.Schema({
+   worksite: { type: mongoose.Schema.Types.ObjectId, ref: "Worksite", required: true },
+   fetchedAt: { type: Date, default: Date.now },
++  location: { lat: Number, lng: Number },
+   current: {
+     temp: Number,
+     humidity: Number,
+diff --git a/BackEnd/src/models/Worksite.js b/BackEnd/src/models/Worksite.js
+index 3b5a67e..85e5455 100644
+--- a/BackEnd/src/models/Worksite.js
++++ b/BackEnd/src/models/Worksite.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV1 worksite model (fields agreed in the plan; extend but do not rename)
+ import mongoose from "mongoose";
+ import jsonOptions from "../utils/jsonOptions.js";
+ 
+@@ -7,7 +6,7 @@ const worksiteSchema = new mongoose.Schema({
+   name: { type: String, required: true, trim: true, maxlength: 100 },
+   project: { type: String, trim: true, maxlength: 100 },
+   location: {
+-    address: { type: String, trim: true },
++    address: { type: String, trim: true, maxlength: 200 },
+     lat: { type: Number, required: true, min: -90, max: 90 },
+     lng: { type: Number, required: true, min: -180, max: 180 },
+   },
+@@ -16,6 +15,8 @@ const worksiteSchema = new mongoose.Schema({
+ }, { timestamps: true, toJSON: jsonOptions });
+ 
+ // Site names are unique inside a company
+-worksiteSchema.index({ company: 1, name: 1 }, { unique: true });
++worksiteSchema.index({ company: 1, name: 1 }, {
++  name: "worksite_name_ci", unique: true, collation: { locale: "en", strength: 2 },
++});
+ 
+ export default mongoose.model("Worksite", worksiteSchema);
+diff --git a/BackEnd/src/routes/checklists.routes.js b/BackEnd/src/routes/checklists.routes.js
+index fc0dd00..6a4146e 100644
+--- a/BackEnd/src/routes/checklists.routes.js
++++ b/BackEnd/src/routes/checklists.routes.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV4 Daily site checklist
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+diff --git a/BackEnd/src/routes/tasks.routes.js b/BackEnd/src/routes/tasks.routes.js
+index cb61ff8..f196668 100644
+--- a/BackEnd/src/routes/tasks.routes.js
++++ b/BackEnd/src/routes/tasks.routes.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV3 Schedule and manage tasks
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+diff --git a/BackEnd/src/routes/weather.routes.js b/BackEnd/src/routes/weather.routes.js
+index 515c696..fcbec1a 100644
+--- a/BackEnd/src/routes/weather.routes.js
++++ b/BackEnd/src/routes/weather.routes.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV2 Weather-risk dashboard
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+diff --git a/BackEnd/src/routes/worksites.routes.js b/BackEnd/src/routes/worksites.routes.js
+index d533539..4144b2b 100644
+--- a/BackEnd/src/routes/worksites.routes.js
++++ b/BackEnd/src/routes/worksites.routes.js
+@@ -1,14 +1,14 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV1 Manage worksites
+ import { Router } from "express";
+ import validate from "../middleware/validate.js";
+ import { requireAuth, requireRole } from "../middleware/auth.js";
+-import { createWorksiteRules, idRules, updateWorksiteRules } from "../validators/worksites.validators.js";
+-import { listWorksites, createWorksite, getWorksite, updateWorksite, deleteWorksite } from "../controllers/worksites.controller.js";
++import { createWorksiteRules, idRules, searchRules, updateWorksiteRules } from "../validators/worksites.validators.js";
++import { listWorksites, listWorkers, createWorksite, getWorksite, updateWorksite, deleteWorksite } from "../controllers/worksites.controller.js";
+ 
+ const router = Router();
+ 
+ router.use(requireAuth);
+-router.get("/", requireRole("supervisor", "admin"), listWorksites);
++router.get("/", requireRole("supervisor", "admin"), searchRules, validate, listWorksites);
++router.get("/workers", requireRole("supervisor", "admin"), listWorkers);
+ router.post("/", requireRole("supervisor", "admin"), createWorksiteRules, validate, createWorksite);
+ router.get("/:id", requireRole("supervisor", "admin"), idRules, validate, getWorksite);
+ router.patch("/:id", requireRole("supervisor", "admin"), updateWorksiteRules, validate, updateWorksite);
+diff --git a/BackEnd/src/services/risk.js b/BackEnd/src/services/risk.js
+index 6ee2fa7..5fc4989 100644
+--- a/BackEnd/src/services/risk.js
++++ b/BackEnd/src/services/risk.js
+@@ -1,11 +1,21 @@
+-// TODO: to be implemented by Abdulrahman – replace heatIndex with the full NWS formula (Rothfusz regression + adjustments) and add tests/risk.test.js
+-// riskLevel already works and is used by Aziz's code; keep its signature
+-
+-// Simple heat index in °C from temperature (°C) and relative humidity (%)
++// NWS heat index calculation uses Fahrenheit internally and returns whole degrees Celsius.
+ export function heatIndex(tempC, humidity) {
+   const t = tempC * 9 / 5 + 32;
+-  const hiF = 0.5 * (t + 61 + (t - 68) * 1.2 + humidity * 0.094);
+-  return Math.round(((hiF - 32) * 5) / 9);
++  const r = humidity;
++  const simple = 0.5 * (t + 61 + (t - 68) * 1.2 + r * 0.094);
++  let index = (simple + t) / 2;
++  if (index >= 80) {
++    index = -42.379 + 2.04901523 * t + 10.14333127 * r - 0.22475541 * t * r
++      - 0.00683783 * t ** 2 - 0.05481717 * r ** 2 + 0.00122874 * t ** 2 * r
++      + 0.00085282 * t * r ** 2 - 0.00000199 * t ** 2 * r ** 2;
++    if (r < 13 && t >= 80 && t <= 112) {
++      index -= (13 - r) / 4 * Math.sqrt((17 - Math.abs(t - 95)) / 17);
++    }
++    if (r > 85 && t >= 80 && t <= 87) {
++      index += (r - 85) / 10 * (87 - t) / 5;
++    }
++  }
++  return Math.round((index - 32) * 5 / 9);
+ }
+ 
+ // Maps a heat index to Low / Caution / High / Extreme using the company thresholds
+@@ -15,3 +25,9 @@ export function riskLevel(hi, rules = { caution: 32, high: 40, extreme: 52 }) {
+   if (hi >= rules.caution) return "Caution";
+   return "Low";
+ }
++
++export function slotRisk(hourly, { date, start, end }, rules) {
++  const hours = hourly.filter(({ time }) =>
++    time.startsWith(`${date}T`) && time.slice(11, 13) >= start.slice(0, 2) && time.slice(11, 16) < end);
++  return hours.length ? riskLevel(Math.max(...hours.map((hour) => hour.heatIndex)), rules) : null;
++}
+diff --git a/BackEnd/src/services/scheduling.js b/BackEnd/src/services/scheduling.js
+index 27973c9..4b335d3 100644
+--- a/BackEnd/src/services/scheduling.js
++++ b/BackEnd/src/services/scheduling.js
+@@ -1,11 +1,48 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV3 scheduling checks used by tasks.controller.js
+-// checkSlot({ company, worksite, date, start, end, workers, taskId }) returns { level, errors }:
+-// - end after start, date not in the past
+-// - overlap with any restricted period in company.rules.restrictedPeriods -> error
+-// - forecast level for the slot (from WeatherReading hourly) -> "Extreme" is an error, "High" needs a reason
+-// - a worker already assigned to another task at the same time -> error
+-import AppError from "../utils/AppError.js";
+-
+-export async function checkSlot() {
+-  throw new AppError(501, "Scheduling checks not implemented yet");
++import { mandatoryPeriod } from "../models/Company.js";
++import Task from "../models/Task.js";
++import { nowInZone } from "../utils/time.js";
++import { getLatest } from "./weather.js";
++import { slotRisk } from "./risk.js";
++
++const pending = new Map();
++
++// Keep overlap checks and writes in order for the same company on this server.
++export async function changeSchedule(companyId, change) {
++  const key = String(companyId);
++  const result = (pending.get(key) || Promise.resolve()).then(change);
++  const settled = result.catch(() => {});
++  pending.set(key, settled);
++  try {
++    return await result;
++  } finally {
++    if (pending.get(key) === settled) pending.delete(key);
++  }
++}
++
++export function restrictedPeriods(company, year) {
++  return [...company.rules.restrictedPeriods, mandatoryPeriod(year)];
++}
++
++export async function checkSlot({ company, worksite, date, start, end, workers, taskId }) {
++  const error = (field, message, status = 400) => ({ level: null, errors: [{ field, message, status }] });
++  if (date < nowInZone(company.timezone).date) return error("date", "Date cannot be in the past");
++  if (end <= start) return error("end", "End time must be after start time");
++
++  const restricted = restrictedPeriods(company, date.slice(0, 4)).find((p) =>
++    p.startDate <= date && date <= p.endDate && start < p.dailyEnd && end > p.dailyStart);
++  if (restricted) {
++    return error("start", `This slot overlaps the ${restricted.dailyStart}–${restricted.dailyEnd} restricted period`, 409);
++  }
++  const conflict = await Task.findOne({
++    company: company._id, date, status: "Scheduled", "assignments.worker": { $in: workers },
++    start: { $lt: end }, end: { $gt: start }, ...(taskId && { _id: { $ne: taskId } }),
++  });
++  if (conflict) return error("workers", `An assigned worker already has "${conflict.name}" at that time`, 409);
++
++  const { reading } = await getLatest(worksite, company);
++  const level = slotRisk(reading?.hourly || [], { date, start, end }, company.rules);
++  if (level === "Extreme") {
++    return { level, errors: [{ field: "start", message: "Blocked: the forecast heat index is Extreme for this slot", status: 409 }] };
++  }
++  return { level, errors: [] };
+ }
+diff --git a/BackEnd/src/services/weather.js b/BackEnd/src/services/weather.js
+index f57cb95..cbc5179 100644
+--- a/BackEnd/src/services/weather.js
++++ b/BackEnd/src/services/weather.js
+@@ -1,11 +1,95 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV2, NFR-2, NFR-10
+-// - getLatest(worksite): reuse the newest WeatherReading if younger than 30 min, otherwise fetch Open-Meteo
+-//   (process.env.WEATHER_API_URL, params: latitude, longitude, current/hourly temperature_2m + relative_humidity_2m, forecast_days=2, timezone)
+-// - save a new WeatherReading with heatIndex and riskLevel from ./risk.js
+-// - if the API fails, return the last stored reading with stale: true
+-// - notify supervisors and assigned workers when a site with tasks reaches High or Extreme (FR-N1, use ./notify.js)
+-import AppError from "../utils/AppError.js";
+-
+-export async function getLatest() {
+-  throw new AppError(501, "Weather service not implemented yet");
++import WeatherReading from "../models/WeatherReading.js";
++import Task from "../models/Task.js";
++import User from "../models/User.js";
++import { nowInZone } from "../utils/time.js";
++import { notify } from "./notify.js";
++import { heatIndex, riskLevel, slotRisk } from "./risk.js";
++
++const CACHE_MS = 30 * 60 * 1000;
++const pending = new Map();
++const lastAttempt = new Map();
++
++function conditions(temp, humidity, rules) {
++  if (!Number.isFinite(temp) || !Number.isFinite(humidity) || humidity < 0 || humidity > 100) {
++    throw new Error("Missing temperature or humidity");
++  }
++  const index = heatIndex(temp, humidity);
++  return { temp, humidity, heatIndex: index, level: riskLevel(index, rules) };
++}
++
++async function fetchWeather({ lat, lng }, { timezone, rules }) {
++  const url = new URL(process.env.WEATHER_API_URL || "https://api.open-meteo.com/v1/forecast");
++  for (const [key, value] of Object.entries({
++    latitude: lat,
++    longitude: lng,
++    timezone,
++    current: "temperature_2m,relative_humidity_2m",
++    hourly: "temperature_2m,relative_humidity_2m",
++    forecast_days: 2,
++  })) url.searchParams.set(key, value);
++
++  const response = await fetch(url, { signal: AbortSignal.timeout(2500) });
++  if (!response.ok) throw new Error(`Open-Meteo returned ${response.status}`);
++  const { current, hourly } = await response.json();
++  return {
++    current: conditions(current.temperature_2m, current.relative_humidity_2m, rules),
++    hourly: hourly.time.map((time, i) => ({
++      time, ...conditions(hourly.temperature_2m[i], hourly.relative_humidity_2m[i], rules),
++    })),
++  };
++}
++
++async function notifyRiskChanges(site, company, previous, reading) {
++  const { date, time } = nowInZone(company.timezone);
++  const tomorrow = reading.hourly.at(-1)?.time.slice(0, 10) || date;
++  const tasks = await Task.find({
++    company: company._id, worksite: site._id, status: "Scheduled", date: { $gte: date, $lte: tomorrow },
++  });
++  const affected = tasks.filter((task) => {
++    if (task.date === date && task.end <= time) return false;
++    const level = slotRisk(reading.hourly, task, company.rules);
++    const before = slotRisk(previous?.hourly || [], task, company.rules);
++    return (level === "High" && !["High", "Extreme"].includes(before)) || (level === "Extreme" && before !== "Extreme");
++  });
++  if (!affected.length) return;
++
++  const supervisors = await User.find({ company: company._id, role: "supervisor", status: "Active" }).select("_id");
++  const workers = [...new Set(affected.flatMap((task) => task.assignments.map(({ worker }) => String(worker))))];
++  const message = `High or Extreme heat is forecast during scheduled tasks at ${site.name}.`;
++  await Promise.all([
++    notify(company._id, supervisors.map(({ _id }) => _id), "risk", message, "/dashboard"),
++    notify(company._id, workers, "risk", message, "/my-day"),
++  ]);
++}
++
++async function loadWeather(site, company) {
++  const previous = await WeatherReading.findOne({ worksite: site._id }).sort({ fetchedAt: -1 });
++  const { lat, lng } = site.location;
++  const sameLocation = previous?.location.lat === undefined || (previous.location.lat === lat && previous.location.lng === lng);
++  const cached = sameLocation ? previous : null;
++  if (cached && Date.now() - cached.fetchedAt < CACHE_MS) return { reading: cached, stale: false };
++
++  const attempt = lastAttempt.get(site.id);
++  if (attempt?.lat === lat && attempt.lng === lng && Date.now() - attempt.time < CACHE_MS) {
++    return { reading: cached, stale: true };
++  }
++  let weather;
++  try {
++    weather = await fetchWeather(site.location, company);
++  } catch {
++    lastAttempt.set(site.id, { lat, lng, time: Date.now() });
++    return { reading: cached, stale: true };
++  }
++
++  const reading = await WeatherReading.create({ worksite: site._id, location: { lat, lng }, ...weather });
++  lastAttempt.delete(site.id);
++  await notifyRiskChanges(site, company, cached, reading);
++  return { reading, stale: false };
++}
++
++export async function getLatest(site, company) {
++  if (!pending.has(site.id)) {
++    pending.set(site.id, loadWeather(site, company).finally(() => pending.delete(site.id)));
++  }
++  return pending.get(site.id);
+ }
+diff --git a/BackEnd/src/validators/checklists.validators.js b/BackEnd/src/validators/checklists.validators.js
+index 6431fad..8514809 100644
+--- a/BackEnd/src/validators/checklists.validators.js
++++ b/BackEnd/src/validators/checklists.validators.js
+@@ -1,5 +1,15 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV4 Daily site checklist
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
++import { body, query } from "express-validator";
++import { checklistItems } from "../models/Checklist.js";
++import { calendarDate } from "./tasks.validators.js";
+ 
+-export const listChecklistsRules = [];
+-export const submitChecklistRules = [];
++export const listChecklistsRules = [
++  query("site").optional().isString().bail().isMongoId(),
++  calendarDate(query("date").optional()),
++];
++export const submitChecklistRules = [
++  body("worksite").isString().bail().isMongoId(),
++  body("items", "Answer each checklist item exactly once").isArray({ min: checklistItems.length, max: checklistItems.length }).bail()
++    .custom((items) => checklistItems.every((name) => items.some((item) => item?.name === name))),
++  body("items.*.answer", "Choose Yes or No").isString().bail().isIn(["Yes", "No"]),
++  body("note", "Note must be text of at most 500 characters").optional().isString().bail().trim().isLength({ max: 500 }),
++];
+diff --git a/BackEnd/src/validators/tasks.validators.js b/BackEnd/src/validators/tasks.validators.js
+index f8f5388..9e82e23 100644
+--- a/BackEnd/src/validators/tasks.validators.js
++++ b/BackEnd/src/validators/tasks.validators.js
+@@ -1,8 +1,28 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV3 Schedule and manage tasks
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+-import { param } from "express-validator";
++import { body, param, query } from "express-validator";
++import { DATE_REGEX, TIME_REGEX } from "../utils/time.js";
+ 
+-export const createTaskRules = [];
++export const calendarDate = (chain) => chain.isString().bail().matches(DATE_REGEX).bail().isISO8601({ strict: true });
+ export const idRules = [param("id").isMongoId().withMessage("Invalid id")];
+-export const listTasksRules = [];
+-export const updateTaskRules = [];
++export const listTasksRules = [
++  query("site").optional().isString().bail().isMongoId(),
++  calendarDate(query("from").optional()),
++  calendarDate(query("to").optional()).bail().custom((to, { req }) => !req.query.from || req.query.from <= to)
++    .withMessage("End date must be on or after the start date"),
++];
++
++const requiredFields = () => [
++  body("name", "Task name is required (max 100 characters)").isString().bail().trim().isLength({ min: 1, max: 100 }),
++  body("worksite").isString().bail().isMongoId().withMessage("Select a valid worksite"),
++  calendarDate(body("date", "Enter a valid date (YYYY-MM-DD)")),
++  body("start", "Enter a valid start time").isString().bail().matches(TIME_REGEX),
++  body("end", "Enter a valid end time").isString().bail().matches(TIME_REGEX),
++  body("workers", "Assign at least one worker").isArray({ min: 1 }),
++];
++const optionalFields = () => [
++  body("workers.*").isString().bail().isMongoId().withMessage("Invalid worker id"),
++  body("instructions").optional().isString().bail().trim().isLength({ max: 1000 }),
++  body("highRiskReason").optional().isString().bail().trim().isLength({ max: 500 }),
++];
++
++export const createTaskRules = [...requiredFields(), ...optionalFields()];
++export const updateTaskRules = [...idRules, ...requiredFields().map((field) => field.optional()), ...optionalFields()];
+diff --git a/BackEnd/src/validators/weather.validators.js b/BackEnd/src/validators/weather.validators.js
+index 83b0423..68e7347 100644
+--- a/BackEnd/src/validators/weather.validators.js
++++ b/BackEnd/src/validators/weather.validators.js
+@@ -1,4 +1,3 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV2 Weather-risk dashboard
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
++import { param } from "express-validator";
+ 
+-export const forecastRules = [];
++export const forecastRules = [param("siteId").isMongoId().withMessage("Invalid worksite id")];
+diff --git a/BackEnd/src/validators/worksites.validators.js b/BackEnd/src/validators/worksites.validators.js
+index ab0a00f..90ad79e 100644
+--- a/BackEnd/src/validators/worksites.validators.js
++++ b/BackEnd/src/validators/worksites.validators.js
+@@ -1,7 +1,23 @@
+-// TODO: to be implemented by Abdulrahman – FR-SV1 Manage worksites
+-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+-import { param } from "express-validator";
++import { body, param, query } from "express-validator";
+ 
+-export const createWorksiteRules = [];
+ export const idRules = [param("id").isMongoId().withMessage("Invalid id")];
+-export const updateWorksiteRules = [];
++export const searchRules = [query("search").optional().isString().bail().trim().isLength({ max: 100 })];
++
++const name = () => body("name", "Site name is required (max 100 characters)").isString().bail().trim().isLength({ min: 1, max: 100 });
++const coordinate = (field, limit) => body(field, `Must be a number between -${limit} and ${limit}`)
++  .custom((value) => Number.isFinite(value) && Math.abs(value) <= limit);
++const location = () => body("location", "Location must contain latitude and longitude").isObject({ strict: true });
++const extraFields = () => [
++  body("project").optional().isString().bail().trim().isLength({ max: 100 }),
++  body("location.address").optional().isString().bail().trim().isLength({ max: 200 }),
++  body("workers").optional().isArray(),
++  body("workers.*").isString().bail().isMongoId().withMessage("Invalid worker id"),
++];
++
++export const createWorksiteRules = [
++  name(), location(), coordinate("location.lat", 90), coordinate("location.lng", 180), ...extraFields(),
++];
++export const updateWorksiteRules = [
++  ...idRules, name().optional(), location().optional(),
++  coordinate("location.lat", 90).optional(), coordinate("location.lng", 180).optional(), ...extraFields(),
++];
+diff --git a/BackEnd/tests/risk.test.js b/BackEnd/tests/risk.test.js
+index a59f351..0a2311f 100644
+--- a/BackEnd/tests/risk.test.js
++++ b/BackEnd/tests/risk.test.js
+@@ -1,5 +1,15 @@
+-// TODO: to be implemented by Abdulrahman – NFR-13 tests for heatIndex and riskLevel in src/services/risk.js
+ import { test } from "node:test";
++import assert from "node:assert/strict";
++import { heatIndex, riskLevel } from "../src/services/risk.js";
+ 
+-test.todo("heat index matches the NWS table for 35 °C and 42% humidity");
+-test.todo("risk level boundaries: 31 Low, 32 Caution, 40 High, 52 Extreme");
++test("heat index matches NWS values at moderate and high temperatures", () => {
++  assert.equal(heatIndex(20, 50), 20);
++  assert.equal(heatIndex(35, 42), 38);
++  assert.equal(heatIndex(35, 10), 32);
++  assert.equal(heatIndex(30, 90), 41);
++});
++
++test("risk levels include each threshold and respect company settings", () => {
++  assert.deepEqual([31, 32, 40, 52].map((value) => riskLevel(value)), ["Low", "Caution", "High", "Extreme"]);
++  assert.equal(riskLevel(40, { caution: 35, high: 45, extreme: 55 }), "Caution");
++});
+diff --git a/BackEnd/tests/scheduling.test.js b/BackEnd/tests/scheduling.test.js
+index 4ebba28..0bd2451 100644
+--- a/BackEnd/tests/scheduling.test.js
++++ b/BackEnd/tests/scheduling.test.js
+@@ -1,6 +1,45 @@
+-// TODO: to be implemented by Abdulrahman – NFR-13 tests for checkSlot in src/services/scheduling.js
+ import { test } from "node:test";
++import assert from "node:assert/strict";
++import Company from "../src/models/Company.js";
++import Task from "../src/models/Task.js";
++import Worksite from "../src/models/Worksite.js";
++import WeatherReading from "../src/models/WeatherReading.js";
++import { checkSlot } from "../src/services/scheduling.js";
+ 
+-test.todo("a slot overlapping 12:00-15:00 in the restricted season is blocked");
+-test.todo("an Extreme forecast blocks the slot and High requires a reason");
+-test.todo("a worker cannot be double-booked");
++const company = new Company({ name: "Test company" });
++const worksite = new Worksite({ company: company._id, name: "Test site", location: { lat: 26.3, lng: 50.1 } });
++const base = { company, worksite, date: "2099-12-05", start: "09:30", end: "11:00", workers: ["worker-id"] };
++
++test("a slot overlapping 12:00–15:00 in the restricted season is blocked", async () => {
++  const result = await checkSlot({ ...base, date: "2099-07-10", start: "11:30", end: "12:30" });
++  assert.match(result.errors[0].message, /12:00–15:00 restricted period/);
++});
++
++test("the highest overlapping hour determines risk; Extreme is blocked", async (t) => {
++  t.mock.method(Task, "findOne", async () => null);
++  const reading = new WeatherReading({
++    worksite: worksite._id,
++    hourly: [
++      { time: `${base.date}T09:00`, heatIndex: 35 },
++      { time: `${base.date}T10:00`, heatIndex: 44 },
++      { time: `${base.date}T11:00`, heatIndex: 52 },
++    ],
++  });
++  t.mock.method(WeatherReading, "findOne", () => ({ sort: async () => reading }));
++  assert.deepEqual(await checkSlot(base), { level: "High", errors: [] });
++  const extreme = await checkSlot({ ...base, end: "11:30" });
++  assert.equal(extreme.level, "Extreme");
++  assert.equal(extreme.errors[0].status, 409);
++});
++
++test("a worker cannot be double-booked across worksites", async (t) => {
++  const find = t.mock.method(Task, "findOne", async () => ({ name: "Existing task" }));
++  const result = await checkSlot({ ...base, taskId: "edited-task" });
++  const [filter] = find.mock.calls[0].arguments;
++  assert.equal(filter.worksite, undefined);
++  assert.deepEqual(filter["assignments.worker"], { $in: base.workers });
++  assert.deepEqual(filter._id, { $ne: "edited-task" });
++  assert.deepEqual(filter.start, { $lt: base.end });
++  assert.deepEqual(filter.end, { $gt: base.start });
++  assert.match(result.errors[0].message, /already has "Existing task"/);
++});
+diff --git a/FrontEnd/package-lock.json b/FrontEnd/package-lock.json
+index 1b9f4bc..e03efe0 100644
+--- a/FrontEnd/package-lock.json
++++ b/FrontEnd/package-lock.json
+@@ -8,6 +8,7 @@
+       "name": "frontend",
+       "version": "0.0.0",
+       "dependencies": {
++        "leaflet": "^1.9.4",
+         "react": "^19.3.1",
+         "react-dom": "^19.3.1",
+         "react-router-dom": "^7.18.5"
+@@ -213,9 +214,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -233,9 +231,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -253,9 +248,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -273,9 +265,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -293,9 +282,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -313,9 +299,6 @@
+         "s390x"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -333,9 +316,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -353,9 +333,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -543,9 +520,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -563,9 +537,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -583,9 +554,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -603,9 +571,6 @@
+         "s390x"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -623,9 +588,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -643,9 +605,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -856,6 +815,12 @@
+         "node": "^8.16.0 || ^10.6.0 || >=11.0.0"
+       }
+     },
++    "node_modules/leaflet": {
++      "version": "1.9.4",
++      "resolved": "https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz",
++      "integrity": "sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==",
++      "license": "BSD-2-Clause"
++    },
+     "node_modules/lightningcss": {
+       "version": "1.33.0",
+       "resolved": "https://registry.npmjs.org/lightningcss/-/lightningcss-1.33.0.tgz",
+@@ -999,9 +964,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -1023,9 +985,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -1047,9 +1006,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -1071,9 +1027,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+diff --git a/FrontEnd/package.json b/FrontEnd/package.json
+index bd8e250..4598e7b 100644
+--- a/FrontEnd/package.json
++++ b/FrontEnd/package.json
+@@ -10,6 +10,7 @@
+     "preview": "vite preview"
+   },
+   "dependencies": {
++    "leaflet": "^1.9.4",
+     "react": "^19.3.1",
+     "react-dom": "^19.3.1",
+     "react-router-dom": "^7.18.5"
+diff --git a/FrontEnd/src/api.js b/FrontEnd/src/api.js
+index 2102214..d4e4b10 100644
+--- a/FrontEnd/src/api.js
++++ b/FrontEnd/src/api.js
+@@ -20,4 +20,4 @@ export async function api(path, { method = "GET", body } = {}) {
+ 
+ // Turns the server's field details into { field: message } for the Field component; rename maps API names to form names
+ export const fieldErrors = (err, rename = {}) =>
+-  Object.fromEntries(err.details.map((d) => [rename[d.field] || d.field, d.message]));
++  Object.fromEntries((err.details || []).map((d) => [rename[d.field] || d.field, d.message]));
+diff --git a/FrontEnd/src/pages/supervisor/Checklist.jsx b/FrontEnd/src/pages/supervisor/Checklist.jsx
+index 8b9d4da..b2b2b8b 100644
+--- a/FrontEnd/src/pages/supervisor/Checklist.jsx
++++ b/FrontEnd/src/pages/supervisor/Checklist.jsx
+@@ -1,6 +1,8 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
++import { useSearchParams } from "react-router-dom";
++import { api } from "../../api";
+ import { useAuth } from "../../AuthContext";
+-import { checklistItems, worksites } from "../../data/mock";
++import { checklistItems } from "../../data/mock";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Field from "../../components/Field";
+@@ -8,52 +10,98 @@ import Field from "../../components/Field";
+ // FR-SV4 daily site checklist
+ export default function Checklist() {
+   const { user } = useAuth();
+-  const [siteId, setSiteId] = useState("B");
++  const [params] = useSearchParams();
++  const requestedSite = params.get("site");
++  const [date] = useState(() => new Date().toLocaleDateString("sv-SE", { timeZone: user.company.timezone }));
++  const [worksites, setWorksites] = useState([]);
++  const [siteId, setSiteId] = useState("");
+   const [answers, setAnswers] = useState({});
+   const [note, setNote] = useState("");
+   const [error, setError] = useState("");
+   const [result, setResult] = useState(null);
+-  const [revision, setRevision] = useState(2);
++  const [busy, setBusy] = useState(false);
++  const [loadedSite, setLoadedSite] = useState("");
++
++  useEffect(() => {
++    api("/worksites").then((sites) => {
++      setWorksites(sites);
++      setSiteId(sites.find((site) => site.id === requestedSite)?.id || sites[0]?.id || "");
++    }).catch((err) => setError(err.message));
++  }, [requestedSite]);
++
++  useEffect(() => {
++    if (!siteId) return;
++    let active = true;
++    api(`/checklists?site=${siteId}&date=${date}`).then(([latest]) => {
++      if (!active || !latest) return;
++      setResult(latest);
++      setAnswers(Object.fromEntries(latest.items.map(({ name, answer }) => [name, answer])));
++      setNote(latest.note || "");
++    }).catch((err) => {
++      if (active) setError(err.message);
++    }).finally(() => { if (active) setLoadedSite(siteId); });
++    return () => { active = false; };
++  }, [siteId, date]);
+ 
+   const site = worksites.find((s) => s.id === siteId);
++  const loading = siteId !== loadedSite;
+   const setAnswer = (item, value) => setAnswers({ ...answers, [item]: value });
+ 
+-  const submit = (e) => {
++  const submit = async (e) => {
+     e.preventDefault();
+     const missing = checklistItems.filter((i) => !answers[i]);
+     if (missing.length) return setError(`Answer every item: ${missing.join(", ")}`);
+     setError("");
+-    const failed = checklistItems.filter((i) => answers[i] === "No");
+-    setResult({ failed, time: new Date().toTimeString().slice(0, 5) });
+-    setRevision(revision + 1);
++    setBusy(true);
++    try {
++      const saved = await api("/checklists", {
++        method: "POST",
++        body: { worksite: siteId, items: checklistItems.map((name) => ({ name, answer: answers[name] })), note },
++      });
++      setResult(saved);
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+-  const reset = () => { setAnswers({}); setNote(""); setResult(null); setError(""); };
++  const reset = () => {
++    setAnswers(Object.fromEntries((result?.items || []).map(({ name, answer }) => [name, answer])));
++    setNote(result?.note || "");
++    setError("");
++  };
++  const failed = result?.items.filter(({ answer }) => answer === "No").map(({ name }) => name).join(", ");
+ 
+   return (
+     <div>
+       <PageTitle title="Daily site checklist" />
+-      {result && (result.failed.length === 0 ? (
+-        <Banner type="success">Site ready. Checklist saved for {site.name} at {result.time} by {user.name}.</Banner>
+-      ) : (
+-        <Banner type="danger">Site Not ready: {result.failed.join(", ")}. Saved for {site.name} at {result.time} by {user.name}. The dashboard shows this site as Not ready.</Banner>
+-      ))}
++      {result?.worksite === siteId && <Banner type={result.ready ? "success" : "danger"}>
++        {result.ready ? "Site ready." : `Site Not ready: ${failed}.`} Checklist saved for {site.name} by {result.submittedBy?.name || "a supervisor"}.
++      </Banner>}
+       {error && <Banner type="warning">{error}</Banner>}
+ 
+       <form className="card" onSubmit={submit} noValidate>
+         <div className="row" style={{ alignItems: "flex-end" }}>
+           <Field label="Worksite">
+-            <select value={siteId} onChange={(e) => { setSiteId(e.target.value); reset(); }}>
++            <select value={siteId} disabled={busy} onChange={(e) => {
++              setSiteId(e.target.value);
++              setAnswers({});
++              setNote("");
++              setResult(null);
++              setError("");
++            }}>
++              {!worksites.length && <option value="">No active worksites</option>}
+               {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+             </select>
+           </Field>
+-          <h2>{site.name} / Daily checklist / Revision {revision}</h2>
++          {site && <h2>{site.name} / Daily checklist{result && ` / Revision ${result.revision}`}</h2>}
+         </div>
+         <div className="check-list">
+           {checklistItems.map((item) => (
+             <label key={item} className="check-row">
+               <span>{item} *</span>
+-              <select value={answers[item] || ""} onChange={(e) => setAnswer(item, e.target.value)}>
++              <select disabled={busy || loading} value={answers[item] || ""} onChange={(e) => setAnswer(item, e.target.value)}>
+                 <option value="">Select</option>
+                 <option>Yes</option>
+                 <option>No</option>
+@@ -62,11 +110,11 @@ export default function Checklist() {
+           ))}
+         </div>
+         <Field label="Note (optional)">
+-          <textarea value={note} onChange={(e) => setNote(e.target.value)} />
++          <textarea disabled={busy || loading} value={note} onChange={(e) => setNote(e.target.value)} />
+         </Field>
+         <div className="actions">
+-          <button className="btn btn-primary" type="submit">Submit Checklist</button>
+-          <button className="btn" type="button" onClick={reset}>Cancel</button>
++          <button className="btn btn-primary" type="submit" disabled={busy || loading || !site}>Submit Checklist</button>
++          <button className="btn" type="button" disabled={busy || loading} onClick={reset}>Cancel</button>
+         </div>
+       </form>
+       <p>Any "No" marks the site Not ready on the risk dashboard. All "Yes" shows Site ready.</p>
+diff --git a/FrontEnd/src/pages/supervisor/RiskDashboard.jsx b/FrontEnd/src/pages/supervisor/RiskDashboard.jsx
+index 58d6f11..c14071d 100644
+--- a/FrontEnd/src/pages/supervisor/RiskDashboard.jsx
++++ b/FrontEnd/src/pages/supervisor/RiskDashboard.jsx
+@@ -1,68 +1,114 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+-import { forecast, rules, weather, worksites } from "../../data/mock";
+-import { nowTime, riskLevel } from "../../validate";
++import { api } from "../../api";
++import { useAuth } from "../../AuthContext";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Badge from "../../components/Badge";
+ 
+-const restrictedHour = (h) => h >= rules.restricted.from && h < rules.restricted.to;
+-
+ // FR-SV2 weather-risk dashboard with site cards and hourly forecast
+ export default function RiskDashboard() {
+   const navigate = useNavigate();
+-  const [updated, setUpdated] = useState(weather.B.updated);
+-  const [stale, setStale] = useState(false);
++  const { user } = useAuth();
++  const [dashboard, setDashboard] = useState(null);
+   const [chartSite, setChartSite] = useState(null);
++  const [forecast, setForecast] = useState(null);
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  useEffect(() => {
++    api("/weather").then(setDashboard).catch((err) => setError(err.message));
++  }, []);
++
++  useEffect(() => {
++    let active = true;
++    if (chartSite) {
++      api(`/weather/${chartSite.id}/forecast`).then((data) => {
++        if (active) setForecast(data);
++      }).catch((err) => { if (active) setError(err.message); });
++    }
++    return () => { active = false; };
++  }, [chartSite, dashboard]);
++
++  const refresh = async () => {
++    setBusy(true);
++    setError("");
++    try {
++      setDashboard(await api("/weather/refresh", { method: "POST" }));
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setBusy(false);
++    }
++  };
++  const updateTime = (time) => new Date(time).toLocaleTimeString("en-GB", {
++    hour: "2-digit", minute: "2-digit", timeZone: user.company.timezone,
++  });
++  const days = [...new Set(forecast?.hourly.map(({ time }) => time.slice(0, 10)))];
++  const restriction = dashboard?.restriction;
+ 
+   return (
+     <div>
+       <PageTitle title="Risk dashboard" />
+-      <Banner type="warning">Outdoor restriction today: {rules.restricted.from}-{rules.restricted.to} / Forecast and readiness must both be checked.</Banner>
+-      {stale && <Banner type="danger">Data from 09:30, live updates unavailable. Showing the last stored weather.</Banner>}
++      {error && <Banner type="danger">{error}</Banner>}
++      {restriction && <Banner type="warning">Outdoor restriction today: {restriction.from}–{restriction.to}.</Banner>}
++      {dashboard?.sites.length === 0 && <p>No active worksites.</p>}
+ 
+       <div className="card-grid">
+-        {worksites.map((s) => {
+-          const w = weather[s.id];
+-          return (
+-            <div className="card" key={s.id}>
+-              <h2>{s.name}</h2>
+-              <p>Temperature {w.temp} C / Humidity {w.humidity}%</p>
+-              <p className="big">Heat index {w.heatIndex} C / <Badge kind={w.level} /></p>
+-              <p>
+-                <Badge kind={w.readiness.startsWith("Ready") ? "Ready" : "Not ready"} /> {w.readiness.includes("/") ? w.readiness.split("/")[1] : ""} / Updated {stale ? "09:30" : updated}
+-              </p>
+-              <div className="actions" style={{ marginBottom: 0 }}>
+-                <button className={`btn ${chartSite === s.id ? "btn-primary" : ""}`} onClick={() => setChartSite(chartSite === s.id ? null : s.id)}>Hourly forecast</button>
+-                {!w.readiness.startsWith("Ready") && <button className="btn" onClick={() => navigate("/checklist")}>Review readiness</button>}
+-              </div>
++        {dashboard?.sites.map(({ site, current, fetchedAt, ready, stale }) => (
++          <div className="card" key={site.id}>
++            <h2>{site.name}</h2>
++            {current && <>
++              <p>Temperature {current.temp} °C / Humidity {current.humidity}%</p>
++              <p className="big">Heat index {current.heatIndex} °C / <Badge kind={current.level} /></p>
++            </>}
++            {stale ? (
++              <Banner type="warning">{fetchedAt ? `Data from ${updateTime(fetchedAt)}, live updates unavailable.` : "Weather data unavailable."}</Banner>
++            ) : fetchedAt && <p>Updated {updateTime(fetchedAt)}</p>}
++            <p>{ready === null ? "Checklist not submitted" : <Badge kind={ready ? "Ready" : "Not ready"} />}</p>
++            <div className="actions" style={{ marginBottom: 0 }}>
++              <button className={`btn ${chartSite?.id === site.id ? "btn-primary" : ""}`} onClick={() => {
++                setForecast(null);
++                setChartSite(chartSite?.id === site.id ? null : site);
++              }}>Hourly forecast</button>
++              {ready !== true && <button className="btn" onClick={() => navigate(`/checklist?site=${site.id}`)}>Review readiness</button>}
+             </div>
+-          );
+-        })}
++          </div>
++        ))}
+       </div>
+ 
+-      {chartSite && (
++      {chartSite && forecast && (
+         <div className="card">
+-          <h2>Hourly forecast / {worksites.find((s) => s.id === chartSite).name} / Today</h2>
+-          <div className="chart">
+-            {forecast[chartSite].map((f) => {
+-              const level = riskLevel(f.hi);
+-              return (
+-                <div key={f.hour} className={`bar-col ${restrictedHour(f.hour) ? "restricted" : ""}`} title={`${f.hour}: HI ${f.hi} C (${level})`}>
+-                  <span>{f.hi}</span>
+-                  <div className={`bar ${level.toLowerCase()}`} style={{ height: `${f.hi * 2.5}px` }} />
+-                  <span>{f.hour}</span>
+-                </div>
+-              );
+-            })}
+-          </div>
++          <h2>Hourly forecast / {chartSite.name}</h2>
++          {forecast.stale && forecast.fetchedAt && <Banner type="warning">
++            Data from {updateTime(forecast.fetchedAt)}, live updates unavailable.
++          </Banner>}
++          {days.length === 0 && <p>No hourly forecast available.</p>}
++          {days.map((date) => (
++            <section key={date}>
++              <h3>{date === forecast.date ? "Today" : "Tomorrow"} / {date}</h3>
++              <div className="chart" style={{ overflowX: "auto" }}>
++                {forecast.hourly.filter(({ time }) => time.startsWith(date)).map(({ time, heatIndex, level }) => {
++                  const hour = time.slice(11);
++                  const restricted = forecast.restrictedPeriods.some((p) =>
++                    p.startDate <= date && date <= p.endDate && hour < p.dailyEnd && `${hour.slice(0, 2)}:59` >= p.dailyStart);
++                  return (
++                    <div key={time} className={`bar-col ${restricted ? "restricted" : ""}`} style={{ minWidth: 42 }} title={`${hour}: ${heatIndex} °C (${level})`}>
++                      <span>{heatIndex}</span>
++                      <div className={`bar ${level.toLowerCase()}`} style={{ height: `${Math.max(3, heatIndex * 2.5)}px` }} />
++                      <span>{hour}</span>
++                    </div>
++                  );
++                })}
++              </div>
++            </section>
++          ))}
+           <p className="hint">Grey columns are the restricted period. Bar colors follow the risk level: <Badge kind="Low" /> <Badge kind="Caution" /> <Badge kind="High" /> <Badge kind="Extreme" /></p>
+         </div>
+       )}
+ 
+       <div className="actions">
+-        <button className="btn" onClick={() => { setUpdated(nowTime()); setStale(false); }}>Refresh</button>
+-        <button className="btn" onClick={() => setStale(!stale)}>Stale data demo</button>
++        <button className="btn" disabled={busy} onClick={refresh}>Refresh</button>
+         <button className="btn" onClick={() => navigate("/planner")}>Open planner</button>
+       </div>
+     </div>
+diff --git a/FrontEnd/src/pages/supervisor/ShiftPlanner.jsx b/FrontEnd/src/pages/supervisor/ShiftPlanner.jsx
+index 1e42e75..94c6f7f 100644
+--- a/FrontEnd/src/pages/supervisor/ShiftPlanner.jsx
++++ b/FrontEnd/src/pages/supervisor/ShiftPlanner.jsx
+@@ -1,169 +1,222 @@
+-import { useState } from "react";
+-import { company, forecast, rules, tasks as mockTasks, users, worksites } from "../../data/mock";
+-import { riskLevel } from "../../validate";
++import { useEffect, useState } from "react";
++import { api, fieldErrors } from "../../api";
++import { useAuth } from "../../AuthContext";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Modal from "../../components/Modal";
+ import Field from "../../components/Field";
+ 
+-const workers = users.filter((u) => u.role === "worker");
+-const HOURS = Array.from({ length: 13 }, (_, i) => `${String(i + 6).padStart(2, "0")}:00`);
+-const WEEK_START = "2026-07-06"; // Monday of the demo week
+-const emptyForm = { id: "", name: "", siteId: "B", date: company.demoDateIso, start: "", end: "", workerIds: [], reason: "" };
+-
+-const pad = (n) => String(n).padStart(2, "0");
++const HOURS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}:00`);
++const emptyForm = { id: "", name: "", start: "", end: "", workers: [], highRiskReason: "" };
+ const addDays = (iso, n) => {
+-  const d = new Date(iso + "T00:00:00");
+-  d.setDate(d.getDate() + n);
+-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
++  const d = new Date(`${iso}T00:00:00Z`);
++  d.setUTCDate(d.getUTCDate() + n);
++  return d.toISOString().slice(0, 10);
+ };
+-const dayLabel = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric" });
+-const inRestricted = (start, end) => start < rules.restricted.to && end > rules.restricted.from;
+-const overlaps = (a, b) => a.date === b.date && a.start < b.end && a.end > b.start;
+-
+-// Forecast heat index closest before the given time
+-const forecastAt = (siteId, time) => (forecast[siteId].filter((f) => f.hour <= time).pop() || forecast[siteId][0]).hi;
++const dayLabel = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", {
++  weekday: "short", day: "numeric", month: "short", timeZone: "UTC",
++});
++const LEVELS = ["Low", "Caution", "High", "Extreme"];
+ 
+ // FR-SV3 weekly shift planner with restricted and high-risk checks
+ export default function ShiftPlanner() {
+-  const [tasks, setTasks] = useState(mockTasks);
+-  const [siteId, setSiteId] = useState("B");
++  const { user } = useAuth();
++  const [today] = useState(() => new Date().toLocaleDateString("sv-SE", { timeZone: user.company.timezone }));
++  const monday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
++  const [tasks, setTasks] = useState([]);
++  const [worksites, setWorksites] = useState([]);
++  const [members, setMembers] = useState([]);
++  const [siteId, setSiteId] = useState("");
+   const [week, setWeek] = useState(0);
++  const [forecast, setForecast] = useState(null);
++  const [reload, setReload] = useState(0);
+   const [form, setForm] = useState(null);
+   const [errors, setErrors] = useState({});
++  const [error, setError] = useState("");
++  const [formError, setFormError] = useState("");
++  const [busy, setBusy] = useState(false);
+   const [confirmCancel, setConfirmCancel] = useState(false);
+   const [message, setMessage] = useState("");
+ 
+-  const days = Array.from({ length: 7 }, (_, i) => addDays(WEEK_START, week * 7 + i));
++  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, week * 7 + i));
++  const from = days[0];
++  const to = days[6];
+   const site = worksites.find((s) => s.id === siteId);
+-  const level = form && form.start ? riskLevel(forecastAt(form.siteId, form.start)) : "";
++  const formSite = worksites.find((s) => s.id === form?.worksite);
++  const workers = members.filter((worker) => formSite?.workers.includes(worker.id));
++  const siteForecast = forecast?.worksite === siteId ? forecast : null;
++  const forecastHours = siteForecast?.hourly || [];
++  const preview = form?.worksite === siteId && form.start && form.end
++    ? forecastHours.filter(({ time }) => time.startsWith(`${form.date}T`)
++      && time.slice(11, 13) >= form.start.slice(0, 2) && time.slice(11, 16) < form.end)
++      .sort((a, b) => LEVELS.indexOf(b.level) - LEVELS.indexOf(a.level))[0]
++    : null;
++  const level = preview?.level;
+ 
+-  const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+-  const toggleWorker = (id) =>
+-    setForm({ ...form, workerIds: form.workerIds.includes(id) ? form.workerIds.filter((w) => w !== id) : [...form.workerIds, id] });
++  useEffect(() => {
++    Promise.all([api("/worksites"), api("/worksites/workers")]).then(([sites, workers]) => {
++      setWorksites(sites);
++      setMembers(workers);
++      setSiteId(sites[0]?.id || "");
++    }).catch((err) => setError(err.message));
++  }, []);
+ 
+-  const openNew = (date = company.demoDateIso, start = "") => {
+-    setForm({ ...emptyForm, siteId, date, start });
++  useEffect(() => {
++    if (!siteId) return;
++    let active = true;
++    api(`/tasks?site=${siteId}&from=${from}&to=${to}`).then((list) => {
++      if (active) setTasks(list);
++    }).catch((err) => { if (active) setError(err.message); });
++    return () => { active = false; };
++  }, [siteId, from, to, reload]);
++
++  useEffect(() => {
++    if (!siteId) return;
++    let active = true;
++    api(`/weather/${siteId}/forecast`).then((data) => {
++      if (active) setForecast(data);
++    }).catch((err) => { if (active) setError(err.message); });
++    return () => { active = false; };
++  }, [siteId, reload]);
++
++  const set = (e) => {
++    const { name, value } = e.target;
++    setForm({ ...form, [name]: value, ...(name === "worksite" && { workers: [] }) });
+     setErrors({});
+-    setConfirmCancel(false);
++    setFormError("");
+   };
++  const toggleWorker = (id) =>
++    setForm({ ...form, workers: form.workers.includes(id) ? form.workers.filter((w) => w !== id) : [...form.workers, id] });
+ 
+-  const openTask = (t) => {
+-    if (["In progress", "Completed"].includes(t.status)) return setMessage(`${t.name} is ${t.status} and cannot be moved.`);
+-    setForm({ ...t, workerIds: [t.workerId], reason: t.reason || "" });
++  const open = (values) => {
++    setForm(values);
+     setErrors({});
++    setFormError("");
+     setConfirmCancel(false);
+   };
++  const openNew = (date = today, start = "") => open({ ...emptyForm, worksite: siteId, date, start });
+ 
+-  const validate = () => {
+-    const err = {};
+-    if (!form.name.trim()) err.name = "Task name is required";
+-    if (!form.date) err.date = "Date is required";
+-    else if (form.date < company.demoDateIso) err.date = "Date cannot be in the past";
+-    if (!form.start || !form.end) err.time = "Start and end time are required";
+-    else if (form.end <= form.start) err.time = "End time must be after start time";
+-    else if (inRestricted(form.start, form.end)) err.time = `This slot overlaps the ${rules.restricted.from}-${rules.restricted.to} restricted period`;
+-    if (!form.workerIds.length) err.workers = "Assign at least one worker";
+-    const busy = tasks.find((t) => t.id !== form.id && form.workerIds.includes(t.workerId) && overlaps(t, form));
+-    if (busy) err.workers = `${workers.find((w) => w.id === busy.workerId).name} already has "${busy.name}" at that time`;
+-    if (level === "Extreme") err.risk = "Blocked: the forecast heat index is Extreme for this slot";
+-    if (level === "High" && !form.reason.trim()) err.reason = "High risk: a written reason is required to save";
+-    return err;
++  const openTask = (t) => {
++    const started = t.assignments.find(({ status }) => !["Scheduled", "Missed"].includes(status));
++    if (started) return setError(`${t.name} is ${started.status.toLowerCase()} and cannot be moved.`);
++    open({ ...t, workers: t.assignments.map(({ worker }) => worker), highRiskReason: t.highRiskReason || "" });
+   };
+ 
+-  const save = (e) => {
++  const save = async (e) => {
+     e.preventDefault();
+-    const err = validate();
+-    setErrors(err);
+-    if (Object.keys(err).length) return;
+-    // One task row per assigned worker, like the mock data
+-    const rows = form.workerIds.map((workerId, i) => ({
+-      ...form, id: form.id && i === 0 ? form.id : `A-${Date.now()}${i}`, workerId, status: "Scheduled",
+-      instructions: form.instructions || "", checkInWindow: form.checkInWindow || "",
+-    }));
+-    setTasks([...tasks.filter((t) => t.id !== form.id), ...rows]);
+-    setMessage(form.id ? "Task updated, assigned workers notified." : "Task saved as Scheduled, assigned workers notified.");
+-    setForm(null);
++    setBusy(true);
++    setErrors({});
++    setFormError("");
++    try {
++      const { id, name, worksite, date, start, end, workers, highRiskReason } = form;
++      const task = await api(id ? `/tasks/${id}` : "/tasks", {
++        method: id ? "PATCH" : "POST", body: { name, worksite, date, start, end, workers, highRiskReason },
++      });
++      setMessage(`${id ? "Task updated" : "Task scheduled"}. Assigned workers notified.${task.forecastLevel === "Caution" ? " Forecast risk: Caution." : ""}`);
++      setReload((count) => count + 1);
++      setError("");
++      setForm(null);
++    } catch (err) {
++      setErrors(fieldErrors(err));
++      setFormError(err.message);
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+-  const cancelTask = () => {
+-    setTasks(tasks.filter((t) => t.id !== form.id));
+-    setMessage("Task cancelled, assigned workers notified.");
+-    setForm(null);
++  const cancelTask = async () => {
++    setBusy(true);
++    setFormError("");
++    try {
++      await api(`/tasks/${form.id}`, { method: "DELETE" });
++      setTasks((list) => list.filter((task) => task.id !== form.id));
++      setMessage("Task cancelled, assigned workers notified.");
++      setForm(null);
++    } catch (err) {
++      setFormError(err.message);
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+   return (
+     <div>
+       <PageTitle title="Shift Planner" />
+       {message && <Banner type="success">{message}</Banner>}
++      {error && <Banner type="danger">{error}</Banner>}
+       <div className="row" style={{ alignItems: "flex-end" }}>
+         <Field label="Worksite">
+           <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
++            {!worksites.length && <option value="">No active worksites</option>}
+             {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+           </select>
+         </Field>
+         <div className="actions" style={{ margin: "0 0 18px", justifyContent: "flex-end" }}>
+           <button className="btn" onClick={() => setWeek(week - 1)}>Previous week</button>
+           <button className="btn" onClick={() => setWeek(week + 1)}>Next week</button>
+-          <button className="btn btn-primary" onClick={() => openNew()}>New Task</button>
++          <button className="btn btn-primary" disabled={!site} onClick={() => openNew(week > 0 ? from : today)}>New Task</button>
+         </div>
+       </div>
+ 
+-      <div className="card">
+-        <h2>Week {dayLabel(days[0])} - {dayLabel(days[6])} July 2026 / {site.name}</h2>
++      {site && <div className="card">
++        <h2>Week {dayLabel(from)} – {dayLabel(to)} / {site.name}</h2>
+         <div className="table-wrap">
+           <table className="planner">
+             <thead>
+               <tr><th></th>{days.map((d) => <th key={d}>{dayLabel(d)}</th>)}</tr>
+             </thead>
+             <tbody>
+-              {HOURS.map((h) => {
+-                const restricted = h >= rules.restricted.from && h < rules.restricted.to;
+-                const hot = ["High", "Extreme"].includes(riskLevel(forecastAt(siteId, h)));
+-                return (
+-                  <tr key={h}>
+-                    <td className="hour">{h}{hot && !restricted ? <><br /><small>HI {forecastAt(siteId, h)}</small></> : null}</td>
+-                    {days.map((d) => (
+-                      <td key={d} className={`slot ${restricted ? "restricted" : hot ? "hot" : ""}`} onClick={() => !restricted && openNew(d, h)}>
+-                        {restricted && d === days[0] && <small>Restricted</small>}
+-                        {tasks.filter((t) => t.siteId === siteId && t.date === d && t.start.slice(0, 2) === h.slice(0, 2)).map((t) => (
++              {HOURS.map((h) => (
++                <tr key={h}>
++                  <td className="hour">{h}</td>
++                  {days.map((d) => {
++                    const period = `${h.slice(0, 2)}:59`;
++                    const restricted = siteForecast?.restrictedPeriods.some((p) =>
++                      p.startDate <= d && d <= p.endDate && h < p.dailyEnd && period >= p.dailyStart);
++                    const hour = forecastHours.find(({ time }) => time === `${d}T${h}`);
++                    const hot = ["High", "Extreme"].includes(hour?.level);
++                    return (
++                      <td key={d} className={`slot ${restricted ? "restricted" : hot ? "hot" : ""}`}
++                        onClick={() => d >= today && !restricted && openNew(d, h)}>
++                        {restricted ? <small>Restricted</small> : hot && <small>{hour.level}</small>}
++                        {tasks.filter((t) => t.worksite === siteId && t.date === d && t.start.slice(0, 2) === h.slice(0, 2)).map((t) => (
+                           <button key={t.id} className="chip" onClick={(e) => { e.stopPropagation(); openTask(t); }}>
+-                            {t.name} ({t.start}-{t.end}) / {workers.find((w) => w.id === t.workerId)?.name.split(" ")[0]}
++                            {t.name} ({t.start}–{t.end}) / {t.assignments.length} worker(s)
+                           </button>
+                         ))}
+                       </td>
+-                    ))}
+-                  </tr>
+-                );
+-              })}
++                    );
++                  })}
++                </tr>
++              ))}
+             </tbody>
+           </table>
+         </div>
+-      </div>
+-      <p>Grey rows are the restricted period, tinted rows are forecast High or Extreme. Click an empty slot to plan a task there. Maximum planning horizon: seven days ahead.</p>
++        <p>Grey slots are restricted and tinted slots are forecast High or Extreme. Shading uses the available forecast.</p>
++      </div>}
+ 
+       {form && (
+         <Modal title={form.id ? "Edit task" : "New task"} onClose={() => setForm(null)}>
+           <form onSubmit={save} noValidate>
+-            {errors.risk && <Banner type="danger">{errors.risk}</Banner>}
+-            {level === "High" && !errors.risk && <Banner type="warning">Forecast heat index {forecastAt(form.siteId, form.start)} C / High risk. A reason is required.</Banner>}
+-            {level === "Caution" && <Banner type="warning">Forecast heat index {forecastAt(form.siteId, form.start)} C / Caution. Allowed with a warning.</Banner>}
++            {formError && <Banner type="danger">{formError}</Banner>}
++            {level === "High" && <Banner type="warning">Forecast heat index {preview.heatIndex} °C / High risk. A reason is required.</Banner>}
++            {level === "Caution" && <Banner type="warning">Forecast heat index {preview.heatIndex} °C / Caution.</Banner>}
+             <Field label="Task name *" error={errors.name}>
+               <input name="name" value={form.name} onChange={set} />
+             </Field>
+             <div className="grid-2">
+               <Field label="Worksite *">
+-                <select name="siteId" value={form.siteId} onChange={set}>
++                <select name="worksite" value={form.worksite} onChange={set}>
+                   {worksites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                 </select>
+               </Field>
+               <Field label="Date *" error={errors.date}>
+                 <input name="date" type="date" value={form.date} onChange={set} />
+               </Field>
+-              <Field label="Start time *" error={errors.time}>
++              <Field label="Start time *" error={errors.start}>
+                 <input name="start" type="time" value={form.start} onChange={set} />
+               </Field>
+-              <Field label="End time *">
++              <Field label="End time *" error={errors.end}>
+                 <input name="end" type="time" value={form.end} onChange={set} />
+               </Field>
+             </div>
+@@ -171,26 +224,26 @@ export default function ShiftPlanner() {
+               <div className="check-list">
+                 {workers.map((w) => (
+                   <label key={w.id} className="check-row" style={{ justifyContent: "flex-start" }}>
+-                    <input type="checkbox" style={{ width: "auto", minHeight: 0 }} checked={form.workerIds.includes(w.id)} onChange={() => toggleWorker(w.id)} />
++                    <input type="checkbox" style={{ width: "auto", minHeight: 0 }} checked={form.workers.includes(w.id)} onChange={() => toggleWorker(w.id)} />
+                     {w.name}
+                   </label>
+                 ))}
+               </div>
+             </Field>
+-            {level === "High" && (
+-              <Field label="Reason for scheduling at High risk *" error={errors.reason}>
+-                <textarea name="reason" value={form.reason} onChange={set} />
++            {(level === "High" || errors.highRiskReason || form.highRiskReason) && (
++              <Field label="Reason for scheduling at High risk *" error={errors.highRiskReason}>
++                <textarea name="highRiskReason" value={form.highRiskReason} onChange={(e) => setForm({ ...form, highRiskReason: e.target.value })} />
+               </Field>
+             )}
+             <div className="actions">
+-              <button className="btn btn-primary" type="submit">{form.id ? "Save changes" : "Save task"}</button>
+-              {form.id && <button className="btn btn-danger" type="button" onClick={() => setConfirmCancel(true)}>Cancel task</button>}
++              <button className="btn btn-primary" type="submit" disabled={busy}>{form.id ? "Save changes" : "Save task"}</button>
++              {form.id && <button className="btn btn-danger" type="button" disabled={busy} onClick={() => setConfirmCancel(true)}>Cancel task</button>}
+               <button className="btn" type="button" onClick={() => setForm(null)}>Close</button>
+             </div>
+             {confirmCancel && (
+               <Banner type="danger">
+                 Cancel "{form.name}" on {form.date}? Assigned workers will be notified.{" "}
+-                <button className="btn btn-danger" type="button" onClick={cancelTask}>Yes, cancel task</button>
++                <button className="btn btn-danger" type="button" disabled={busy} onClick={cancelTask}>Yes, cancel task</button>
+               </Banner>
+             )}
+           </form>
+diff --git a/FrontEnd/src/pages/supervisor/Worksites.jsx b/FrontEnd/src/pages/supervisor/Worksites.jsx
+index f0f0001..3cf6cef 100644
+--- a/FrontEnd/src/pages/supervisor/Worksites.jsx
++++ b/FrontEnd/src/pages/supervisor/Worksites.jsx
+@@ -1,77 +1,148 @@
+-import { useState } from "react";
+-import { company, tasks, users, worksites } from "../../data/mock";
++import { useCallback, useEffect, useRef, useState } from "react";
++import L from "leaflet";
++import "leaflet/dist/leaflet.css";
++import { api, fieldErrors } from "../../api";
+ import PageTitle from "../../components/PageTitle";
+ import Banner from "../../components/Banner";
+ import Badge from "../../components/Badge";
+ import Modal from "../../components/Modal";
+ import Field from "../../components/Field";
+ 
+-const workers = users.filter((u) => u.role === "worker");
+-const emptyForm = { id: "", name: "", project: "", location: "", workerIds: [] };
++const emptyForm = { id: "", name: "", project: "", address: "", lat: "", lng: "", workers: [] };
+ 
+-// Start from the mock sites and attach their assigned workers
+-const initialSites = worksites.map((s) => ({
+-  ...s,
+-  location: `${s.lat}, ${s.lng}`,
+-  workerIds: workers.filter((w) => w.siteId === s.id).map((w) => w.id),
+-}));
++function SiteMap({ lat, lng, onPick }) {
++  const container = useRef(null);
++  const map = useRef(null);
++  const pin = useRef(null);
++  const valid = lat !== "" && lng !== "" && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180;
++  const [center] = useState(() => valid ? [Number(lat), Number(lng)] : [26.42, 50.09]);
++
++  useEffect(() => {
++    const view = L.map(container.current).setView(center, 12);
++    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
++      maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
++    }).addTo(view);
++    view.on("click", ({ latlng }) => onPick(latlng));
++    map.current = view;
++    return () => view.remove();
++  }, [center, onPick]);
++
++  useEffect(() => {
++    if (pin.current) pin.current.remove();
++    pin.current = valid ? L.circleMarker([Number(lat), Number(lng)]).addTo(map.current) : null;
++  }, [lat, lng, valid]);
++
++  return <div ref={container} style={{ height: 240, isolation: "isolate" }} aria-label="Map for picking a worksite location" />;
++}
+ 
+ // FR-SV1 manage worksites
+ export default function Worksites() {
+-  const [sites, setSites] = useState(initialSites);
+-  const [selected, setSelected] = useState(initialSites[0].id);
++  const [sites, setSites] = useState([]);
++  const [workers, setWorkers] = useState([]);
++  const [selected, setSelected] = useState("");
+   const [search, setSearch] = useState("");
+   const [modal, setModal] = useState(null); // form | delete
+   const [form, setForm] = useState(emptyForm);
+   const [errors, setErrors] = useState({});
++  const [error, setError] = useState("");
+   const [message, setMessage] = useState("");
++  const [futureTasks, setFutureTasks] = useState(0);
++  const [busy, setBusy] = useState(false);
++  const [showMap, setShowMap] = useState(false);
++
++  useEffect(() => {
++    Promise.all([api("/worksites"), api("/worksites/workers")]).then(([list, members]) => {
++      setSites(list);
++      setWorkers(members);
++      setSelected(list[0]?.id || "");
++    }).catch((err) => setError(err.message));
++  }, []);
+ 
+   const site = sites.find((s) => s.id === selected);
+   const shown = sites.filter((s) => (s.name + s.project).toLowerCase().includes(search.toLowerCase()));
+-  const futureTasks = site ? tasks.filter((t) => t.siteId === site.id && t.date >= company.demoDateIso).length : 0;
+ 
+   const set = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+ 
+   const toggleWorker = (id) =>
+-    setForm({ ...form, workerIds: form.workerIds.includes(id) ? form.workerIds.filter((w) => w !== id) : [...form.workerIds, id] });
++    setForm({ ...form, workers: form.workers.includes(id) ? form.workers.filter((w) => w !== id) : [...form.workers, id] });
+ 
+-  const openAdd = () => { setForm(emptyForm); setErrors({}); setModal("form"); };
+-  const openEdit = () => { setForm({ ...site }); setErrors({}); setModal("form"); };
++  const openForm = (values) => {
++    setForm(values);
++    setShowMap(false);
++    setErrors({});
++    setError("");
++    setModal("form");
++  };
++  const openEdit = () => openForm({
++    ...emptyForm, ...site, ...site.location, project: site.project || "", address: site.location.address || "",
++    workers: site.workers.filter((id) => workers.some((worker) => worker.id === id)),
++  });
++  const pickLocation = useCallback(({ lat, lng }) => {
++    setForm((values) => ({ ...values, lat: lat.toFixed(6), lng: lng.toFixed(6) }));
++  }, []);
+ 
+-  const save = (e) => {
++  const save = async (e) => {
+     e.preventDefault();
+-    const err = {};
+-    if (!form.name.trim()) err.name = "Site name is required";
+-    if (!form.location.trim()) err.location = "Location is required";
+-    if (sites.some((s) => s.name.toLowerCase() === form.name.trim().toLowerCase() && s.id !== form.id)) err.name = "A worksite with this name already exists";
+-    setErrors(err);
+-    if (Object.keys(err).length) return;
+-    if (form.id) {
+-      setSites(sites.map((s) => (s.id === form.id ? { ...s, ...form } : s)));
+-      setMessage("Worksite updated");
+-    } else {
+-      const id = "S" + Date.now();
+-      setSites([...sites, { ...form, id, status: "Active" }]);
+-      setSelected(id);
+-      setMessage("Worksite created");
++    setBusy(true);
++    setErrors({});
++    setError("");
++    try {
++      const { id, name, project, lat, lng, address, workers } = form;
++      const saved = await api(id ? `/worksites/${id}` : "/worksites", {
++        method: id ? "PATCH" : "POST",
++        body: { name, project, location: { lat: lat === "" ? null : Number(lat), lng: lng === "" ? null : Number(lng), address }, workers },
++      });
++      setSites((list) => id ? list.map((item) => item.id === id ? saved : item) : [...list, saved]);
++      setSelected(saved.id);
++      setMessage(id ? "Worksite updated" : "Worksite created");
++      setModal(null);
++    } catch (err) {
++      setErrors(fieldErrors(err, { "location.lat": "lat", "location.lng": "lng", "location.address": "address" }));
++      setError(err.message);
++    } finally {
++      setBusy(false);
+     }
+-    setModal(null);
+   };
+ 
+-  const remove = () => {
+-    setSites(sites.filter((s) => s.id !== site.id));
+-    setSelected(sites.find((s) => s.id !== site.id)?.id || "");
+-    setMessage(`${site.name} deleted${futureTasks ? `, ${futureTasks} future task(s) cancelled` : ""}`);
+-    setModal(null);
++  const confirmDelete = async () => {
++    setBusy(true);
++    setError("");
++    try {
++      const details = await api(`/worksites/${site.id}`);
++      setFutureTasks(details.futureTasks);
++      setModal("delete");
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const remove = async () => {
++    setBusy(true);
++    setError("");
++    try {
++      const { cancelledTasks } = await api(`/worksites/${site.id}`, { method: "DELETE" });
++      const remaining = sites.filter((item) => item.id !== site.id);
++      setSites(remaining);
++      setSelected(remaining[0]?.id || "");
++      setMessage(`${site.name} deleted${cancelledTasks ? `, ${cancelledTasks} future task(s) cancelled` : ""}`);
++      setModal(null);
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setBusy(false);
++    }
+   };
+ 
+   return (
+     <div>
+       <PageTitle title="Worksites" />
+       {message && <Banner type="success">{message}</Banner>}
++      {error && !modal && <Banner type="danger">{error}</Banner>}
+       <div className="row" style={{ alignItems: "flex-end" }}>
+         <div className="actions" style={{ margin: 0 }}>
+-          <button className="btn btn-primary" onClick={openAdd}>Add Worksite</button>
++          <button className="btn btn-primary" disabled={busy} onClick={() => openForm(emptyForm)}>Add Worksite</button>
+         </div>
+         <Field label="Search site or project">
+           <input value={search} onChange={(e) => setSearch(e.target.value)} />
+@@ -85,11 +156,11 @@ export default function Worksites() {
+           </thead>
+           <tbody>
+             {shown.map((s) => (
+-              <tr key={s.id} className="clickable" onClick={() => setSelected(s.id)} style={{ fontWeight: s.id === selected ? 700 : 400 }}>
++              <tr key={s.id} className="clickable" onClick={() => !busy && setSelected(s.id)} style={{ fontWeight: s.id === selected ? 700 : 400 }}>
+                 <td>{s.name}</td>
+                 <td>{s.project}</td>
+-                <td>{s.workerIds.length} workers</td>
+-                <td>{s.location}</td>
++                <td>{s.workers.length} workers</td>
++                <td>{s.location.address || `${s.location.lat}, ${s.location.lng}`}</td>
+                 <td><Badge kind={s.status} /></td>
+               </tr>
+             ))}
+@@ -100,8 +171,8 @@ export default function Worksites() {
+ 
+       {site && (
+         <div className="actions">
+-          <button className="btn" onClick={openEdit}>Edit {site.name}</button>
+-          <button className="btn btn-danger" onClick={() => setModal("delete")}>Delete {site.name}</button>
++          <button className="btn" disabled={busy} onClick={openEdit}>Edit {site.name}</button>
++          <button className="btn btn-danger" disabled={busy} onClick={confirmDelete}>Delete {site.name}</button>
+         </div>
+       )}
+       <p>Click a row to select it. Deleted sites keep their past checklists, incidents and task records.</p>
+@@ -109,31 +180,40 @@ export default function Worksites() {
+       {modal === "form" && (
+         <Modal title={form.id ? "Edit worksite" : "Add worksite"} onClose={() => setModal(null)}>
+           <form onSubmit={save} noValidate>
++            {error && <Banner type="danger">{error}</Banner>}
+             <Field label="Site name *" error={errors.name}>
+               <input name="name" value={form.name} onChange={set} />
+             </Field>
+             <Field label="Project name">
+               <input name="project" value={form.project} onChange={set} />
+             </Field>
+-            <Field label="Location *" hint="Search an address or enter coordinates (map pin placeholder)" error={errors.location}>
+-              <input name="location" placeholder="26.306 N, 50.147 E" value={form.location} onChange={set} />
++            <Field label="Address (optional)" error={errors.address}>
++              <input name="address" value={form.address} onChange={set} />
+             </Field>
+-            <div className="card muted">
+-              <h3>Schematic map</h3>
+-              <p>{form.location || "No location set"}</p>
++            <div className="grid-2">
++              <Field label="Latitude *" error={errors.lat}>
++                <input name="lat" type="number" step="any" value={form.lat} onChange={set} />
++              </Field>
++              <Field label="Longitude *" error={errors.lng}>
++                <input name="lng" type="number" step="any" value={form.lng} onChange={set} />
++              </Field>
++            </div>
++            <div className="actions">
++              <button className="btn" type="button" onClick={() => setShowMap(!showMap)}>{showMap ? "Hide map" : "Pick on map"}</button>
+             </div>
++            {showMap && <SiteMap lat={form.lat} lng={form.lng} onPick={pickLocation} />}
+             <Field label="Assigned workers">
+               <div className="check-list">
+                 {workers.map((w) => (
+                   <label key={w.id} className="check-row" style={{ justifyContent: "flex-start" }}>
+-                    <input type="checkbox" style={{ width: "auto", minHeight: 0 }} checked={form.workerIds.includes(w.id)} onChange={() => toggleWorker(w.id)} />
++                    <input type="checkbox" style={{ width: "auto", minHeight: 0 }} checked={form.workers.includes(w.id)} onChange={() => toggleWorker(w.id)} />
+                     {w.name}
+                   </label>
+                 ))}
+               </div>
+             </Field>
+             <div className="actions">
+-              <button className="btn btn-primary" type="submit">Save</button>
++              <button className="btn btn-primary" type="submit" disabled={busy}>Save</button>
+               <button className="btn" type="button" onClick={() => setModal(null)}>Cancel</button>
+             </div>
+           </form>
+@@ -142,13 +222,14 @@ export default function Worksites() {
+ 
+       {modal === "delete" && (
+         <Modal title={`Delete ${site.name}?`} onClose={() => setModal(null)}>
++          {error && <Banner type="danger">{error}</Banner>}
+           {futureTasks > 0 ? (
+             <Banner type="warning">This site has {futureTasks} future task(s). Confirming will cancel them and notify the assigned workers.</Banner>
+           ) : (
+             <p>This site has no future tasks.</p>
+           )}
+           <div className="actions">
+-            <button className="btn btn-danger" onClick={remove}>Confirm delete</button>
++            <button className="btn btn-danger" disabled={busy} onClick={remove}>Confirm delete</button>
+             <button className="btn" onClick={() => setModal(null)}>Cancel</button>
+           </div>
+         </Modal>
