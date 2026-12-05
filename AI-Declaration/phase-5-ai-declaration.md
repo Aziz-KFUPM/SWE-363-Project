@@ -169,8 +169,8 @@ _One row per conversation (`C03`, `C04`, ...) or AI-generated artifact (`A05`, `
 
 > We confirm that this declaration is complete and accurate. We take full responsibility for our submission, including AI-assisted parts, and understand that AI errors are not an excuse. We understand that a missing declaration results in a grade of zero, and that a false or incomplete declaration is an academic integrity violation.
 
-| Member name              | KFUPM ID  | Signature            | Date       |
-| ------------------------ | --------- | -------------------- | ---------- |
-| Abdul Azziz Alkhatib     | 202372090 | Abdul Azziz Alkhatib | 2026-12-05 |
-| Abdulrahman Dhaer Khatib | 202460820 | [signature]          | [date]     |
-| Abdulaziz Saleh          | 202456880 | Abdulaziz Saleh      | 2026-12-05 |
+| Member name              | KFUPM ID  | Signature                | Date       |
+| ------------------------ | --------- | ------------------------ | ---------- |
+| Abdul Azziz Alkhatib     | 202372090 | Abdul Azziz Alkhatib     | 2026-12-05 |
+| Abdulrahman Daher Khatib | 202460820 | Abdulrahman Daher Khatib | 2026-12-05 |
+| Abdulaziz Saleh          | 202456880 | Abdulaziz Saleh          | 2026-12-05 |
