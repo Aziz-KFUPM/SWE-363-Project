@@ -1,7 +1,8 @@
-// TODO: to be implemented by Abdulrahman – FR-SV4 daily checklist model (fields agreed in the plan; extend but do not rename)
 import mongoose from "mongoose";
 import jsonOptions from "../utils/jsonOptions.js";
 import { DATE_REGEX } from "../utils/time.js";
+
+export const checklistItems = ["Drinking water", "Shaded area", "Separate rest area", "Protective equipment", "First-aid kit"];
 
 const checklistSchema = new mongoose.Schema({
   company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
@@ -14,6 +15,6 @@ const checklistSchema = new mongoose.Schema({
   revision: { type: Number, default: 1 },
 }, { timestamps: true, toJSON: jsonOptions });
 
-checklistSchema.index({ worksite: 1, date: -1 });
+checklistSchema.index({ worksite: 1, date: -1, revision: -1 }, { unique: true });
 
 export default mongoose.model("Checklist", checklistSchema);

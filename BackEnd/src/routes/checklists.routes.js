@@ -1,4 +1,3 @@
-// TODO: to be implemented by Abdulrahman – FR-SV4 Daily site checklist
 import { Router } from "express";
 import validate from "../middleware/validate.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";

@@ -13,6 +13,7 @@ implements the part owned by the user (app shell + Guest + Worker), and leaves t
 stub pages with a one-line `// TODO: to be implemented by <name>` comment.
 
 Decisions already made with the user:
+
 - Tooling: **Vite + React (JS) + react-router-dom + one plain CSS file**. No UI, chart or map libraries.
 - User (Aziz) implements: app shell, routing, layout, shared components, mock data, Register, Login,
   First-login, Profile, My Day, Assignment details (check-in / break / complete / couldn't finish),
@@ -30,6 +31,7 @@ icon, simple bordered tables, cards with 1px border. Footer disclaimer on every 
 Buttons ≥ 44px tall, base font 16px (NFR-3). Risk level always shown as text + icon (NFR-4).
 
 **Styling enhancements (minor, layout stays as the wireframes):**
+
 - Primary accent instead of flat black: deep teal/navy (e.g. `#1f4e5f`) for primary buttons, active
   sidebar item and links; hover/focus states on buttons, inputs and table rows.
 - Risk-level colors, used together with text + icon: Low green `#2e7d32`, Caution amber `#b26a00`,
@@ -39,7 +41,7 @@ Buttons ≥ 44px tall, base font 16px (NFR-3). Risk level always shown as text +
 - Status badges in tables (Scheduled / In progress / On break / Completed / Incomplete / Missed)
   with subtle tinted backgrounds; inline error text in red under invalid fields.
 - Cards and inputs with slight border-radius and a soft shadow; sidebar slightly tinted.
-All colors live as CSS variables at the top of `styles.css` so the team can tweak them in one place.
+  All colors live as CSS variables at the top of `styles.css` so the team can tweak them in one place.
 
 ## Project layout
 
@@ -91,16 +93,17 @@ FrontEnd/
 
 ### Routes (App.jsx)
 
-| Path | Page | Who sees it |
-|---|---|---|
-| `/`, `/register`, `/login`, `/first-login` | guest pages inside `GuestLayout` | guest |
-| `/profile`, `/notifications` | inside `Layout` | any logged-in role |
-| `/my-day`, `/tasks/:id`, `/conditions`, `/report-incident` | worker pages | worker |
-| `/dashboard`, `/worksites`, `/planner`, `/checklist`, `/live-board`, `/incidents`, `/reports` | supervisor pages | supervisor / safety officer |
-| `/users`, `/safety-rules` | admin pages | admin |
+| Path                                                                                          | Page                             | Who sees it                 |
+| --------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------- |
+| `/`, `/register`, `/login`, `/first-login`                                                    | guest pages inside `GuestLayout` | guest                       |
+| `/profile`, `/notifications`                                                                  | inside `Layout`                  | any logged-in role          |
+| `/my-day`, `/tasks/:id`, `/conditions`, `/report-incident`                                    | worker pages                     | worker                      |
+| `/dashboard`, `/worksites`, `/planner`, `/checklist`, `/live-board`, `/incidents`, `/reports` | supervisor pages                 | supervisor / safety officer |
+| `/users`, `/safety-rules`                                                                     | admin pages                      | admin                       |
 
 Login redirect per role (FR-G2): worker → `/my-day`, supervisor → `/dashboard`, admin → `/users`.
 Sidebar links per role come from one small array in `Layout.jsx`:
+
 - Worker: My Day, Work conditions, Report incident
 - Supervisor: Risk dashboard, Worksites, Shift planner, Live board, Incidents, Reports
 - Admin: User management, Safety rules
@@ -113,6 +116,7 @@ email against `mock.users` and password `HeatDemo1!`, returns `false` on mismatc
 ### Mock data (data/mock.js)
 
 Plain exported arrays/objects, fictional values taken from the wireframes:
+
 - `company`: `Desert Maintenance Co.`, timezone Asia/Riyadh, demo date `Friday 10 July 2026`
 - `users`: Sara Ahmad (admin), Ali Hassan (worker), Noura Saleh (safety officer), supervisor; all `@heatshield.test`
 - `worksites`: Worksite B / Pump Station (5 workers, 26.306 N 50.147 E), Worksite A / Road Maintenance (3 workers)
@@ -146,6 +150,7 @@ Time / My status; rows link to `/tasks/:id`; buttons View Conditions, Report Inc
 
 **TaskDetails** – one page driven by a local `status` state: `Scheduled → In progress → On break →
 Completed | Incomplete`.
+
 - Scheduled: Check In (sets status, shows "Checked in at HH:MM"), "Location exception" opens the
   outside-radius modal ("You appear to be 1.2 km from the site", required reason), "Blocked work"
   shows the paused banner.

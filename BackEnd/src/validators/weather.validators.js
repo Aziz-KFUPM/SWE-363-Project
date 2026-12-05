@@ -1,4 +1,3 @@
-// TODO: to be implemented by Abdulrahman – FR-SV2 Weather-risk dashboard
-// Fill each array with express-validator chains, like src/validators/attendance.validators.js
+import { param } from "express-validator";
 
-export const forecastRules = [];
+export const forecastRules = [param("siteId").isMongoId().withMessage("Invalid worksite id")];

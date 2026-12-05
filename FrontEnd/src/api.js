@@ -20,4 +20,4 @@ export async function api(path, { method = "GET", body } = {}) {
 
 // Turns the server's field details into { field: message } for the Field component; rename maps API names to form names
 export const fieldErrors = (err, rename = {}) =>
-  Object.fromEntries(err.details.map((d) => [rename[d.field] || d.field, d.message]));
+  Object.fromEntries((err.details || []).map((d) => [rename[d.field] || d.field, d.message]));

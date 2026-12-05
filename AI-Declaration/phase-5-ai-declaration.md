@@ -68,13 +68,11 @@ Signature: Abdul Azziz Alkhatib Date: 2026-12-05
 
 **Member: Abdulrahman Dhaer Khatib – 202460820 – Worksites, weather, tasks and scheduling, checklists APIs**
 
-<!-- TODO (Abdulrahman): tick ONE option and fill the fields. -->
-
-[ ] **Option 1 – I used AI tools in this milestone.**
-- Tools and models: [tool, model]
-- Purposes: [what you asked the AI to do, what you asked it to explain, and how you checked and tested its output]
-- Parts of the deliverable affected: [files, e.g. `BackEnd/src/controllers/worksites.controller.js`, ...]
-- Usage Log IDs (Part C): [C04, A09, ...]
+[x] **Option 1 – I used AI tools in this milestone.**
+- Tools and models: OpenCode (OpenAI GPT-6.2 Sol).
+- Purposes: Implement my assigned Milestone 5 features using the existing project structure. OpenCode ran the back-end unit tests, the supervisor Postman folder against local MongoDB, and the front-end build. It also checked weather caching and fallback, High/Extreme scheduling, and checklist readiness with a local weather fixture.
+- Parts of the deliverable affected: Worksites, weather, tasks and checklists in `BackEnd/`, their four supervisor pages in `FrontEnd/`, and the corresponding tests and API documentation.
+- Usage Log IDs (Part C): C04, A09.
 
 > I declare that the Usage Log and the attached evidence contain **all** of my AI use in this milestone, with complete and unedited conversations, and that I understand and can explain all AI-assisted content I contributed.
 
@@ -114,8 +112,8 @@ Signature: [name] Date: [date]
 | A06 | Abdul Azziz Alkhatib | Claude Code (Claude Opus 5.5) | 2026-12-04 | Milestone 5 plan for three people (stack, folder structure, conventions, schema design, API per owner, steps, verification), written from the brief and my answers. | Back-end design and team split | Read in full and approved before coding; used to assign the back-end work. | `AI-Evidence/phase-5/artifacts/A06-milestone5-plan.md` |
 | A07 | Abdul Azziz Alkhatib | Claude Code (Claude Opus 5.5) | 2026-12-04 to 2026-12-05 | Front-end changes connecting my pages to the API (`api.js`, Vite proxy, `AuthContext`, guest, profile and worker pages) and README updates. | `project-code/FrontEnd/`, root `README.md`, `.gitignore` | Checked through the Vite proxy with the login cookie and against the API responses. `changes.diff` shows the exact change from the Phase 4 version. No manual edits. | `AI-Evidence/phase-5/artifacts/A07-frontend-and-docs-changes/` |
 | A08 | Abdul Azziz Alkhatib | Claude Code (Claude Opus 5.5) | 2026-12-05 | First draft of this declaration, the Phase 5 section of `AI_USAGE.md`, and the `AI-Evidence/phase-5/` folder. | `AI-Declaration/phase-5-ai-declaration.md`, `AI_USAGE.md`, `AI-Evidence/phase-5/` | Reviewed by me. Teammates complete their own blocks, rows and signatures before the PDF export. | `AI-Evidence/phase-5/conversations/C03-claude-code-session-2026-12-04.md` |
-| [C04] | Abdulrahman Dhaer Khatib | [tool (model)] | [dates] | [purpose] | [files] | [what you changed and how you verified it] | [evidence file] |
-| [A09] | Abdulrahman Dhaer Khatib | [tool (model)] | [dates] | [purpose] | [files] | [what you changed and how you verified it] | [evidence file] |
+| C04 | Abdulrahman Dhaer Khatib | OpenCode (OpenAI GPT-6.2 Sol) | 2026-12-05 | Asked OpenCode to implement my assigned features with only the required changes. | Worksites, Risk Dashboard, Shift Planner and Daily Checklist | OpenCode verified the output with unit tests, Postman, a local weather fixture, and a production front-end build. | `AI-Evidence/phase-5/conversations/C04-opencode-session-2026-12-05.md` |
+| A09 | Abdulrahman Dhaer Khatib | OpenCode (OpenAI GPT-6.2 Sol) | 2026-12-05 | Implement the supervisor APIs and connect the existing screens; add API tests and documentation. | `BackEnd/` and `FrontEnd/` | The patch records the generated changes. Personal review and signature are pending. | `AI-Evidence/phase-5/artifacts/A09-supervisor-changes.diff` |
 | [C05] | Abdulaziz Saleh | [tool (model)] | [dates] | [purpose] | [files] | [what you changed and how you verified it] | [evidence file] |
 | [A10] | Abdulaziz Saleh | [tool (model)] | [dates] | [purpose] | [files] | [what you changed and how you verified it] | [evidence file] |
 

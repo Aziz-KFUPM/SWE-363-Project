@@ -1,4 +1,3 @@
-// TODO: to be implemented by Abdulrahman – FR-SV3 task model (fields agreed in the plan; extend but do not rename, Aziz's check-in code uses assignments)
 import mongoose from "mongoose";
 import jsonOptions from "../utils/jsonOptions.js";
 import { DATE_REGEX, TIME_REGEX } from "../utils/time.js";

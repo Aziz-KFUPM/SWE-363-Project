@@ -109,7 +109,7 @@ to `errorHandler`, so controllers simply `throw new AppError(status, message)`.
 
 ## Testing
 
-- `npm test` runs unit tests for distance, time and check-in window helpers. Abdulrahman's risk and scheduling tests are listed as TODO.
+- `npm test` runs unit tests for distance, time, check-in windows, heat index and scheduling checks.
 - Postman: import `postman/HeatShield.postman_collection.json`, run `npm run seed`, then run the collection.
   Every request checks its expected status code. Seed again before each full run, because the run changes
   data (it completes a task and changes a password). The same file runs on the command line:
@@ -281,24 +281,46 @@ Sending the same request with `"reason": "Gate locked, waiting at side entrance"
 
 ### Worksites, weather, tasks, checklists – Abdulrahman (FR-SV1 to FR-SV4)
 
-> TODO: to be documented by Abdulrahman – for every route add the body, success response, errors and one example, like the sections above.
+All routes in this section require a supervisor or admin cookie (401 without login, 403 for other roles).
+Invalid IDs, inputs or date ranges return 400; records from another company return 404.
 
-| Method | Path | Auth | Purpose |
+| Method and path | Body or query example | Success | Other errors |
 |---|---|---|---|
-| GET | `/worksites?search=` | supervisor, admin | list sites |
-| POST | `/worksites` | supervisor, admin | create site with workers |
-| GET | `/worksites/:id` | supervisor, admin | one site |
-| PATCH | `/worksites/:id` | supervisor, admin | edit site |
-| DELETE | `/worksites/:id` | supervisor, admin | archive site, cancel its future tasks |
-| GET | `/weather` | supervisor, admin | dashboard cards |
-| GET | `/weather/:siteId/forecast` | supervisor, admin | hourly forecast |
-| POST | `/weather/refresh` | supervisor, admin | refresh from Open-Meteo |
-| GET | `/tasks?site=&from=&to=` | supervisor, admin | planner week |
-| POST | `/tasks` | supervisor, admin | schedule with restricted and risk checks |
-| PATCH | `/tasks/:id` | supervisor, admin | edit with the same checks |
-| DELETE | `/tasks/:id` | supervisor, admin | cancel |
-| GET | `/checklists?site=&date=` | supervisor, admin | checklists |
-| POST | `/checklists` | supervisor, admin | submit checklist |
+| GET `/worksites?search=Pump` | Optional name or project search | 200 active site array | |
+| GET `/worksites/workers` | – | 200 active company workers as `[{id, name}]` | |
+| POST `/worksites` | `{"name":"Pump station","location":{"lat":26.306,"lng":50.147},"workers":[]}` | 201 site with `id`, `name`, `location`, `workers`, `status`; optional `project` and `location.address` | 400 invalid workers, 409 duplicate name |
+| GET `/worksites/:id` | – | 200 site plus `futureTasks` count | 404 |
+| PATCH `/worksites/:id` | `{"project":"Pump replacement"}` | 200 updated site | 404, 409 duplicate name or archived |
+| DELETE `/worksites/:id` | – | 200 `{"cancelledTasks":1}`; archives site and notifies affected workers | 404 |
+| GET `/weather` | – | 200 `{date, restriction, sites, stale}`; each site contains `site`, `current`, `fetchedAt`, `ready`, `stale` | |
+| GET `/weather/:siteId/forecast` | – | 200 `{worksite, date, hourly, fetchedAt, restrictedPeriods, stale}` | 404 missing or archived site |
+| POST `/weather/refresh` | – | 200 same as `/weather`; requests live data when the cache is due | |
+| GET `/tasks?site=<id>&from=2026-12-07&to=2026-12-13` | Each filter optional | 200 scheduled task array | 404 site |
+| POST `/tasks` | `{"name":"Inspect pumps","worksite":"<id>","date":"2026-12-07","start":"07:00","end":"08:00","workers":["<worker-id>"]}` | 201 task with `id`, `assignments`, and `forecastLevel` | 400 invalid time/date or workers, or missing `highRiskReason` for High; 404 site; 409 restricted, Extreme or double-booked |
+| PATCH `/tasks/:id` | `{"end":"08:30","highRiskReason":"Supervisor approved the revised plan."}` | 200 updated task | Same checks as create; 404 task or 409 started/cancelled task |
+| DELETE `/tasks/:id` | – | 204; cancels the task and notifies assigned workers | 404 task, 409 started task |
+| GET `/checklists?site=<id>&date=2026-12-05` | Each filter optional | 200 checklist array, newest date and revision first | 404 site |
+| POST `/checklists` | `worksite`, `items: [{name, answer}]`, optional `note` (example below) | 201 checklist with `date`, `ready`, `revision`, and `submittedBy` | 400 incomplete or invalid answers; 404 missing or archived site |
+
+Weather fields include `temp` and `heatIndex` in °C, `humidity` as a percentage, and `level`. If Open-Meteo
+is unavailable, `stale` is true and the most recent available reading retains its `fetchedAt` timestamp.
+For a task without hourly data, `forecastLevel` is `null`; restricted periods and worker conflicts still apply.
+
+Example: submit today's checklist. Any No sets `ready` to `false` on the saved revision.
+
+```json
+{
+  "worksite": "<site-id>",
+  "items": [
+    { "name": "Drinking water", "answer": "No" },
+    { "name": "Shaded area", "answer": "Yes" },
+    { "name": "Separate rest area", "answer": "Yes" },
+    { "name": "Protective equipment", "answer": "Yes" },
+    { "name": "First-aid kit", "answer": "Yes" }
+  ],
+  "note": "Water supply needs replenishment."
+}
+```
 
 ### Incidents, live board, reports, users, rules, notifications – Abdulaziz (FR-W5, FR-SV5 to FR-SV7, FR-A1, FR-A2, FR-N1)
 

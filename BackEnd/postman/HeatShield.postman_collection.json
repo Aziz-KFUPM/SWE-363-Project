@@ -1399,8 +1399,204 @@
     },
     {
       "name": "Abdulrahman – worksites, weather, tasks, checklists",
-      "description": "TODO: to be implemented by Abdulrahman – add a success and every error case for each route",
-      "item": []
+      "description": "Tests the supervisor routes using a temporary worksite and the seeded supervisor and worker accounts.",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const name = pm.info.requestName;",
+              "const status = Number(name.match(/\\((\\d+)\\)$/)[1]);",
+              "pm.test(`status is ${status}`, () => pm.response.to.have.status(status));",
+              "if (pm.response.code === 200 && name.startsWith('Worker options')) {",
+              "  const date = new Date(Date.now() + 4 * 86400000);",
+              "  const restricted = new Date(Date.UTC(date.getUTCFullYear(), 6, 10));",
+              "  if (restricted <= date) restricted.setUTCFullYear(restricted.getUTCFullYear() + 1);",
+              "  pm.collectionVariables.set('svName', `Postman worksite ${Date.now()}`);",
+              "  pm.collectionVariables.set('svWorker', pm.response.json()[0].id);",
+              "  pm.collectionVariables.set('svDate', date.toISOString().slice(0, 10));",
+              "  pm.collectionVariables.set('svRestrictedDate', restricted.toISOString().slice(0, 10));",
+              "}",
+              "if (pm.response.code === 201 && name.startsWith('Create worksite')) pm.collectionVariables.set('svSite', pm.response.json().id);",
+              "if (pm.response.code === 201 && name.startsWith('Schedule task')) pm.collectionVariables.set('svTask', pm.response.json().id);",
+              "if (pm.response.code === 201 && name.startsWith('Submit checklist')) {",
+              "  const checklist = pm.response.json();",
+              "  pm.collectionVariables.set('svChecklistDate', checklist.date);",
+              "  pm.test('site is not ready', () => pm.expect(checklist.ready).to.eql(false));",
+              "}",
+              "if (pm.response.code === 200 && name.startsWith('Archive worksite')) {",
+              "  pm.test('one future task cancelled', () => pm.expect(pm.response.json().cancelledTasks).to.eql(1));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Log out (204)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" }
+        },
+        {
+          "name": "Worksites without a login (401)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites" }
+        },
+        {
+          "name": "Login as worker (200)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"worker@heatshield.test\",\"password\":\"HeatDemo1!\"}" }
+          }
+        },
+        {
+          "name": "Worker cannot open planner (403)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/tasks" }
+        },
+        {
+          "name": "Login as supervisor (200)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"supervisor@heatshield.test\",\"password\":\"HeatDemo1!\"}" }
+          }
+        },
+        {
+          "name": "Worker options (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/workers" }
+        },
+        {
+          "name": "Worksite missing required location (400)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/worksites",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Invalid site\"}" }
+          }
+        },
+        {
+          "name": "Create worksite (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/worksites",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"{{svName}}\",\"location\":{\"lat\":26.306,\"lng\":50.147},\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Duplicate worksite (409)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/worksites",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"{{svName}}\",\"location\":{\"lat\":26.306,\"lng\":50.147}}" }
+          }
+        },
+        {
+          "name": "Search worksites (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites?search=Postman" }
+        },
+        {
+          "name": "Read worksite (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/{{svSite}}" }
+        },
+        {
+          "name": "Read missing worksite (404)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/worksites/000000000000000000000000" }
+        },
+        {
+          "name": "Update worksite (200)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/worksites/{{svSite}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"project\":\"Pump replacement\"}" }
+          }
+        },
+        {
+          "name": "Weather dashboard (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/weather" }
+        },
+        {
+          "name": "Hourly forecast (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/weather/{{svSite}}/forecast" }
+        },
+        {
+          "name": "Refresh weather (200)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/weather/refresh" }
+        },
+        {
+          "name": "Schedule task (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Check pumps\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:00\",\"end\":\"07:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Double-booked worker (409)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Overlapping task\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:30\",\"end\":\"08:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Restricted period (409)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Restricted task\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svRestrictedDate}}\",\"start\":\"12:30\",\"end\":\"13:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Edit task (200)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/tasks/{{svTask}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"end\":\"07:30\"}" }
+          }
+        },
+        {
+          "name": "Planner tasks (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/tasks?site={{svSite}}&from={{svDate}}&to={{svDate}}" }
+        },
+        {
+          "name": "Cancel task (204)",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/tasks/{{svTask}}" }
+        },
+        {
+          "name": "Missing checklist answers (400)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/checklists",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"worksite\":\"{{svSite}}\",\"items\":[]}" }
+          }
+        },
+        {
+          "name": "Submit checklist (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/checklists",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"worksite\":\"{{svSite}}\",\"items\":[{\"name\":\"Drinking water\",\"answer\":\"No\"},{\"name\":\"Shaded area\",\"answer\":\"Yes\"},{\"name\":\"Separate rest area\",\"answer\":\"Yes\"},{\"name\":\"Protective equipment\",\"answer\":\"Yes\"},{\"name\":\"First-aid kit\",\"answer\":\"Yes\"}]}"
+            }
+          }
+        },
+        {
+          "name": "Read checklist (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/checklists?site={{svSite}}&date={{svChecklistDate}}" }
+        },
+        {
+          "name": "Schedule future task for archive (201)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/tasks",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Future shift\",\"worksite\":\"{{svSite}}\",\"date\":\"{{svDate}}\",\"start\":\"06:00\",\"end\":\"07:00\",\"workers\":[\"{{svWorker}}\"]}" }
+          }
+        },
+        {
+          "name": "Archive worksite (200)",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/worksites/{{svSite}}" }
+        }
+      ]
     },
     {
       "name": "Abdulaziz – incidents, live board, reports, users, rules, notifications",

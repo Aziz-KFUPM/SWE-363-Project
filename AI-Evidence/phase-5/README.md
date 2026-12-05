@@ -35,7 +35,7 @@ python3 export_conversation.py conversations/C03-claude-code-session-2026-12-04.
 
 ### Abdulrahman Dhaer Khatib
 
-<!-- TODO (Abdulrahman): add your conversations here as C04-..., or write "No AI used". -->
+- `C04-opencode-session-2026-12-05.md` – user and assistant messages exported from the OpenCode implementation session before its closing response.
 
 ### Abdulaziz Saleh
 
@@ -61,7 +61,7 @@ python3 export_conversation.py conversations/C03-claude-code-session-2026-12-04.
 
 ### Abdulrahman Dhaer Khatib
 
-<!-- TODO (Abdulrahman): add your artifacts here as A09-... (AI output before your edits, and your final version). -->
+- `A09-supervisor-changes.diff` – OpenCode's changes to the supervisor APIs, screens, tests, and API documentation against commit `8b00c90`.
 
 ### Abdulaziz Saleh
 

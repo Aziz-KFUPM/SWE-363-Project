@@ -22,7 +22,7 @@ or `.env` content was given to any AI tool.
 | Member | Tool and model | Files affected | Evidence |
 |---|---|---|---|
 | Abdul Azziz Alkhatib | Claude Code (Claude Opus 5.5) | `BackEnd/` scaffold, `server.js`, `src/app.js`, `config/`, `middleware/`, `utils/`, Company and User models, auth, profile, my-day and attendance routes, validators and controllers, `services/geo.js` and `workday.js`, seed, tests, Postman collection, `BackEnd/README.md`, teammate stub files; front-end `api.js`, `AuthContext.jsx`, guest, profile and worker pages, `vite.config.js`; root `README.md` | C03, A05, A06, A07, A08 |
-| Abdulrahman Dhaer Khatib | <!-- TODO (Abdulrahman): tool and model, or "No AI used" --> | <!-- TODO --> | <!-- TODO --> |
+| Abdulrahman Dhaer Khatib | OpenCode (OpenAI GPT-6.2 Sol) | Worksites, weather, tasks and scheduling, and checklist APIs; four supervisor pages; unit tests, Postman requests, and API documentation | C04, A09 |
 | Abdulaziz Saleh | <!-- TODO (Abdulaziz): tool and model, or "No AI used" --> | <!-- TODO --> | <!-- TODO --> |
 
 How AI was used by Abdul Azziz Alkhatib:
