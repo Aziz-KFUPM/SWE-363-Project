@@ -1,4 +1,6 @@
+import "./config/env.js";
 import express from "express";
+import connectDB from "./config/db.js";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import sanitize from "./middleware/sanitize.js";
@@ -27,6 +29,12 @@ app.use(cookieParser());
 app.use(sanitize);
 
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
+
+// Make sure MongoDB is connected before any route runs (Vercel may load app.js without server.js)
+app.use(async (req, res, next) => {
+  await connectDB();
+  next();
+});
 
 // Aziz: auth, profile, worker day and task actions
 app.use("/api/auth", authRoutes);
