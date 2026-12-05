@@ -9,10 +9,9 @@ artifacts/       what the AI produced, and the final version after our edits
 
 Zip this `phase-5/` folder as `Team [N] SWE 363-[SEC] - Phase 5 - AI Evidence.zip` once every member has added their entries.
 
-**Secrets:** no database connection string, JWT secret or `.env` content was ever pasted into the AI tool. The `.env` file was
-checked by a script that printed only pass/fail results, never the values. We scanned the transcripts before adding them: the only
-connection strings in them are the `<user>:<password>` placeholders from `.env.example` and a local Docker test database
-(`mongodb://localhost:27018/heatshield_test`). If anything secret is ever found, it must be replaced with `[REDACTED]`.
+**Secrets:** no shared database credentials, JWT secrets, or private `.env` values were pasted into the AI chats. Local checks
+reported connection and configuration results without displaying the values. Placeholder and local test settings are not
+production credentials. If anything secret is found in the evidence, replace it with `[REDACTED]`.
 
 ## conversations/
 
@@ -35,7 +34,8 @@ python3 export_conversation.py conversations/C03-claude-code-session-2026-12-04.
 
 ### Abdulrahman Dhaer Khatib
 
-- `C04-opencode-session-2026-12-05.md` – user and assistant messages exported from the OpenCode implementation session before its closing response.
+- `C04-opencode-session-2026-12-05.md` – the visible OpenCode conversation through the request to update the Phase 5 records, including
+  the implementation, design explanations, `.env` and MongoDB checks, and site run. The messages are reproduced verbatim.
 
 ### Abdulaziz Saleh
 
@@ -61,7 +61,8 @@ python3 export_conversation.py conversations/C03-claude-code-session-2026-12-04.
 
 ### Abdulrahman Dhaer Khatib
 
-- `A09-supervisor-changes.diff` – OpenCode's changes to the supervisor APIs, screens, tests, and API documentation against commit `8b00c90`.
+- `A09-supervisor-changes.diff` – OpenCode's changes to the supervisor APIs, screens, tests, and API documentation.
+  The patch matches the committed `BackEnd/` and `FrontEnd/` changes from `8b00c90` to `c71b0fc`.
 
 ### Abdulaziz Saleh
 
