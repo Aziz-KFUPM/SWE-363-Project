@@ -53,3 +53,11 @@ How AI was used by Abdulaziz Saleh:
   - a front-end build and lint
 - **Secrets.** I pasted the shared `.env` into the chat to create the file, which I should not have done. The values are
   `[REDACTED]` in the evidence by `AI-Evidence/phase-5/redact_secrets.py`, and the database password should be changed.
+
+## Phase 6 – Deployment
+
+**Live application:** [HeatShield on Vercel](https://swe-363-project-nq2h.vercel.app/)
+
+A Abdulaziz Alkhatib configured the live Vercel deployment and walked the rest of the team through it. Based on that handoff, we used AI to understand how to connect the React front end to the Express API in production, which Vercel project settings to use, and how to set up automatic deployments from the connected Git repository.
+
+Abdulrahman Daher Khatib used OpenCode (OpenAI GPT-6.2 Sol) to compare deployment approaches, check the public URL, and draft this summary, the video script, and the slides. The public landing page rendered on desktop and mobile, its login link opened the login page, and [`/api/health`](https://swe-363-project-nq2h.vercel.app/api/health) returned `{"status":"ok"}`.
